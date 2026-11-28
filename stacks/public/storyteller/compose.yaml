@@ -9,10 +9,13 @@ services:
     restart: unless-stopped
     environment:
       STORYTELLER_SECRET_KEY: ${STORYTELLER_SECRET_KEY}
+      AUTH_URL: ${AUTH_URL}
+      STORYTELLER_CONFIG: /config/storyteller.json
     ports:
       - "8001:8001"
     volumes:
       - ./appdata/data:/data
+      - ./appdata/config/storyteller.json:/config/storyteller.json:ro
     labels:
       traefik.enable: true
       traefik.http.services.storyteller.loadbalancer.server.port: "8001"

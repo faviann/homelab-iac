@@ -8,6 +8,7 @@ default_domain: public.faviann.com
 lxc_docker_env_stack_vars:
   storyteller:
     secret_key: "{{ vault_public_storyteller_secret_key }}"
+    oidc_client_secret: "{{ vault_public_storyteller_oidc_client_secret }}"
   mealie:
     smtp_password: "{{ vault_public_mealie_smtp_password }}"
     oidc_client_secret: "{{ vault_public_mealie_oidc_client_secret }}"
