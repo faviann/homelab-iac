@@ -43,7 +43,7 @@ Use domain bundle groups for ordinary application access:
 | `household` | Mealie. |
 | `media` | Jellyfin and Seerr through Authentik LDAP, and the media protected tier, which includes Navidrome on `music.media`. |
 | `photos` | Immich. |
-| `reading` | Reading applications such as Audiobookshelf, Komga, Calibre-Web Automated, and ReadMeABook. |
+| `reading` | Reading applications such as Audiobookshelf, Komga, Calibre-Web Automated, ReadMeABook, and Storyteller. |
 
 A bundle holds applications that are always granted together. When two or more
 users need the same part of a bundle, split the bundle.

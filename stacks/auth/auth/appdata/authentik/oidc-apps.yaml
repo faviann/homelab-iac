@@ -62,6 +62,23 @@ apps:
     sub_mode: user_email
     issuer_mode: global
 
+  - name: Storyteller
+    slug: storyteller-public
+    provider_name: storyteller-public-oidc
+    launch_url: https://storyteller.public.faviann.com
+    client_id: storyteller-public
+    client_secret_var: stack_vars.storyteller_oidc_client_secret
+    signing_certificate_var: stack_vars.public_oidc_signing_certificate_name
+    redirect_uris:
+      - https://storyteller.public.faviann.com/api/v2/auth/callback/authentik
+    custom_scope_mappings:
+      - *verified_email
+    grant_types:
+      - authorization_code
+    group: reading
+    sub_mode: user_email
+    issuer_mode: per_provider
+
   - name: Calibre-Web Automated
     slug: calibre-web-automated-public
     provider_name: calibre-web-automated-public-oidc

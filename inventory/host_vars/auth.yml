@@ -19,6 +19,7 @@ lxc_docker_env_stack_vars:
     romm_oidc_signing_certificate_name: "authentik Self-signed Certificate"
     audiobookshelf_oidc_client_secret: "{{ vault_public_audiobookshelf_oidc_client_secret }}"
     komga_oidc_client_secret: "{{ vault_public_komga_oidc_client_secret }}"
+    storyteller_oidc_client_secret: "{{ vault_public_storyteller_oidc_client_secret }}"
     calibre_web_automated_oidc_client_secret: "{{ vault_public_calibre_web_automated_oidc_client_secret }}"
     readmeabook_oidc_client_secret: "{{ vault_public_readmeabook_oidc_client_secret }}"
     immich_oidc_client_secret: "{{ vault_public_immich_oidc_client_secret }}"

@@ -9,10 +9,15 @@ services:
     restart: unless-stopped
     environment:
       STORYTELLER_SECRET_KEY: ${STORYTELLER_SECRET_KEY}
+      AUTH_URL: ${AUTH_URL}
+      STORYTELLER_CONFIG: /config/storyteller.json
+    secrets:
+      - oidc_client_secret
     ports:
       - "8001:8001"
     volumes:
       - ./appdata/data:/data
+      - ./appdata/config/storyteller.json:/config/storyteller.json:ro
     labels:
       traefik.enable: true
       traefik.http.services.storyteller.loadbalancer.server.port: "8001"
@@ -21,3 +26,7 @@ services:
       homepage.href: https://${HOMEPAGE_FQDN}
       homepage.description: Audiobook and ebook platform
       homepage.icon: storyteller
+
+secrets:
+  oidc_client_secret:
+    environment: OIDC_CLIENT_SECRET

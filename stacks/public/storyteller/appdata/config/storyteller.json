@@ -1,0 +1,1 @@
+{"authProviders":[{"kind":"custom","name":"Authentik","type":"oidc","clientId":"storyteller-public","clientSecret_file":"/run/secrets/oidc_client_secret","issuer":"https://auth.faviann.com/application/o/storyteller-public/","allowRegistration":true}]}
