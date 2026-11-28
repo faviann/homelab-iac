@@ -31,7 +31,6 @@ Host-owned:
 - First-time OIDC users are created in RomM in the default permission group, `Viewer`.
 - If the provider stays on Authentik's symmetric default signing mode, metadata may advertise `HS256` and the JWKS endpoint may return `{}`, which breaks RomM OIDC login.
 - The certificate/keypair referenced by `auth_romm_oidc_signing_certificate_name` must exist in Authentik.
-
 - `OIDC_AUTOLOGIN=true` sends visitors straight to Authentik. `/login?bypass_autologin=true` reaches the local form, and local login stays enabled for recovery.
 
 ## Deploy
