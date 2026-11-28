@@ -11,8 +11,6 @@ services:
       STORYTELLER_SECRET_KEY: ${STORYTELLER_SECRET_KEY}
       AUTH_URL: ${AUTH_URL}
       STORYTELLER_CONFIG: /config/storyteller.json
-    secrets:
-      - oidc_client_secret
     ports:
       - "8001:8001"
     volumes:
@@ -26,7 +24,3 @@ services:
       homepage.href: https://${HOMEPAGE_FQDN}
       homepage.description: Audiobook and ebook platform
       homepage.icon: storyteller
-
-secrets:
-  oidc_client_secret:
-    environment: OIDC_CLIENT_SECRET
