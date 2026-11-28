@@ -34,6 +34,7 @@ services:
       - OIDC_CLIENT_ID=${OIDC_CLIENT_ID}
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
       - OIDC_REMEMBER_ME=${OIDC_REMEMBER_ME}
+      - OIDC_AUTO_REDIRECT=${OIDC_AUTO_REDIRECT}
     labels:
       traefik.enable: true
       homepage.group: Home
