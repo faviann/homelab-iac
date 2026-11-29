@@ -40,9 +40,7 @@ services:
   database:
     stop_grace_period: 60s
 
-  # Serves shared albums and links only, so public links never reach Immich's
-  # login or API. Its explicit priority beats artifact-server's wildcard
-  # faviannusercontent.com rule, which Traefik would otherwise rank higher.
+  # See README.md, Public sharing, for the router priority.
   immich-public-proxy:
     image: alangrainger/immich-public-proxy:4.2.0@sha256:ebf84972652c4cf5a7ef7d2359db35ddca46a5cf17714975abf5a8674b05935d
     container_name: immich-public-proxy

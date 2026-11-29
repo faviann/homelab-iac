@@ -14,11 +14,11 @@ Immich is a vendor stack on the `public` host. `compose.yaml` is upstream's file
 - A setting Immich rejects stops the server from starting.
 - OAuth uses the full `.well-known` discovery URL as `issuerUrl`. Authentik's global issuer is `https://auth.faviann.com/`, and Immich's OAuth library rejects a per-application issuer URL whose discovered issuer differs.
 - Password login stays enabled as the recovery path. `/auth/login?autoLaunch=0` reaches it.
-- Immich's own database dump runs daily at 02:00 and keeps 14 copies under the upload location.
+- Changing `machineLearning.clip.modelName` empties smart search until Administration → Jobs → Smart Search → All runs. Turning on the storage template moves only new uploads until Storage Template Migration runs.
 
 ## GPU
 
-The server uses the GPU for NVENC transcoding and the machine-learning container uses it through CUDA. The LXC already passes `compute,utility,video` in `NVIDIA_DRIVER_CAPABILITIES`. CUDA needs host driver 545 or newer.
+The server uses the GPU for NVENC transcoding and the machine-learning container uses it through CUDA.
 
 ## Public sharing
 
