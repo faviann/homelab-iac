@@ -28,6 +28,7 @@ lxc_docker_env_stack_vars:
     steamgriddb_api_key: "{{ vault_public_romm_steamgriddb_api_key }}"
   immich:
     db_password: "{{ vault_public_immich_db_password }}"
+    oidc_client_secret: "{{ vault_public_immich_oidc_client_secret }}"
 
 lxc_docker_env_path_ownership_overrides:
   - path: "/shared/{{ inventory_hostname }}/stacks/romm/appdata/db"

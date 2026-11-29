@@ -1,0 +1,26 @@
+{
+  "ffmpeg": {
+    "accel": "nvenc"
+  },
+  "machineLearning": {
+    "clip": {
+      "modelName": "ViT-B-16-SigLIP2__webli"
+    }
+  },
+  "oauth": {
+    "enabled": true,
+    "autoLaunch": true,
+    "buttonText": "Login with Authentik",
+    "issuerUrl": "https://auth.faviann.com/application/o/immich-public/.well-known/openid-configuration",
+    "clientId": "immich-public",
+    "clientSecret": {{ stack_vars.oidc_client_secret | required_credential | tojson }},
+    "mobileOverrideEnabled": true,
+    "mobileRedirectUri": "https://immich.public.faviann.com/api/oauth/mobile-redirect"
+  },
+  "server": {
+    "externalDomain": "https://photos.faviannusercontent.com"
+  },
+  "storageTemplate": {
+    "enabled": true
+  }
+}
