@@ -141,6 +141,18 @@ http:
       middlewares:
         - sslheader
 
+    # A request no other router matches would get Traefik's bare 404. Send it
+    # to the landing page, which shows admins a 404 and everyone else the app
+    # list. Docker routers default to their rule length as priority, so 1 is
+    # always last.
+    not-found:
+      rule: "HostRegexp(`.+`)"
+      entryPoints: websecure
+      service: noop
+      priority: 1
+      middlewares:
+        - not-found-to-landing
+
   services:
     proxmoxve:
       loadBalancer:
@@ -203,6 +215,12 @@ http:
           - "10.1.0.1/18"
           - "10.0.0.1/24"
           - "10.200.196.0/24"
+
+    not-found-to-landing:
+      redirectRegex:
+        regex: "^.*$"
+        replacement: "https://faviann.com/not-found"
+        permanent: false
 
   # Proxmox serves its UI with a self-signed certificate.
   serversTransports:
