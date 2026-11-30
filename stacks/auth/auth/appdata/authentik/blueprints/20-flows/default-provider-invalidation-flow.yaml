@@ -15,6 +15,26 @@ entries:
   model: authentik_flows.flow
   permissions: []
   state: present
+# Logging out of one app keeps the Authentik session, so send the user back
+# to the landing page instead of a dead-end "logged out" screen.
+- model: authentik_stages_redirect.redirectstage
+  state: present
+  identifiers:
+    name: provider-invalidation-redirect-to-landing
+  attrs:
+    mode: static
+    target_static: https://faviann.com/
+    keep_context: false
+- model: authentik_flows.flowstagebinding
+  state: present
+  identifiers:
+    target: e252fa4f-a3f4-4f7c-9e12-e44b1d965624
+    stage: !Find [authentik_stages_redirect.redirectstage, [name, provider-invalidation-redirect-to-landing]]
+    order: 0
+  attrs:
+    invalid_response_action: retry
+    policy_engine_mode: any
+    re_evaluate_policies: true
 metadata:
   name: repo-auth-flow-default-provider-invalidation-flow
   labels:

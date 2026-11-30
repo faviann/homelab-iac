@@ -1,6 +1,6 @@
 # Landing page
 
-`https://faviann.com` is the front door for family and friends. It sits behind Authentik forward auth. A signed-in user lands on a static page that links every user-facing service, unless they are in `admins` or `content-editor`, whose Homepage dashboards it redirects them to. `/about`, `/privacy`, and `/terms` stay public for the social login provider consoles.
+`https://faviann.com` is the front door for family and friends. It sits behind Authentik forward auth. A signed-in user lands on a static page that links every user-facing service, unless they are in `admins`, whom it redirects to the admin Homepage. Requests no Traefik router matches redirect to `/not-found`, which shows admins a 404 and sends everyone else to the page. Logging out of an OIDC app also lands on the page. `/about`, `/privacy`, and `/terms` stay public for the social login provider consoles.
 
 ## Sub-features
 
@@ -25,4 +25,4 @@ Preconditions:
 ## Gotchas
 
 - A signed-in journey stops at `default-provider-authorization-explicit-consent`, because the `faviann-domain` application asks `verify-agent` for consent. The signed-in page is out of reach until that changes.
-- The redirect for admins and content editors reads the `X-authentik-groups` header in `stacks/portal/portal-entry/appdata/nginx/conf.d/redirect.conf`. A user in neither group gets the page.
+- The admin redirect and the admin-only 404 read the `X-authentik-groups` header in `stacks/portal/portal-entry/appdata/nginx/conf.d/redirect.conf`. Anyone outside `admins` gets the page.
