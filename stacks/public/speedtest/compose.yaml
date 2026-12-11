@@ -8,7 +8,6 @@ services:
       - 3005:3000
     labels:
       traefik.enable: true
-      traefik.http.routers.speedtest.middlewares: local-ip-restriction@file
       traefik.http.services.speedtest.loadbalancer.server.port: "3005"
       homepage.group: Tools
       homepage.name: ${COMPOSE_PROJECT_NAME}
