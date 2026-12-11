@@ -1,0 +1,16 @@
+---
+services:
+  speedtest:
+    image: openspeedtest/latest:v2.0.9@sha256:ba63bc8396e5ea334b58b96d925cd173957649935abb88efc9d8ada112cc45f8
+    container_name: speedtest
+    restart: unless-stopped
+    ports:
+      - 3005:3000
+    labels:
+      traefik.enable: true
+      traefik.http.services.speedtest.loadbalancer.server.port: "3005"
+      homepage.group: Tools
+      homepage.name: ${COMPOSE_PROJECT_NAME}
+      homepage.icon: openspeedtest
+      homepage.href: https://${HOMEPAGE_FQDN}
+      homepage.description: Speed test between this device and the homelab
