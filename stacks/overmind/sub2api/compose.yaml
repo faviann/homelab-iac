@@ -10,7 +10,7 @@ x-prereq-dirs:
 
 services:
   sub2api:
-    image: weishaw/sub2api:0.2.27@sha256:b3973da12968be216d3ff8215bb932b192a54908e90eeb2847ec9d9d5210ed97
+    image: weishaw/sub2api:0.2.29@sha256:fe0b8037503d51f10a1bbd097379b2d8c5e4ab56b862768a82861a3c6910f3ae
     container_name: sub2api
     restart: unless-stopped
     security_opt:
@@ -63,7 +63,7 @@ services:
     stop_grace_period: 60s
 
   redis:
-    image: docker.io/library/redis:8-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434
+    image: docker.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     container_name: sub2api-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
