@@ -6,7 +6,7 @@ x-prereq-dirs:
 
 services:
   jellystat-db:
-    image: postgres:15.19@sha256:1aac5b49cefd627f02816141ca4ad012d6cc19460dfe02a9b5168a105be3fc53
+    image: postgres:15.20@sha256:3b20550d48c2ef3e63b1ad306b2189e13cea84344278a91d40ad1ece79ccea81
     container_name: jellystat-db
     restart: unless-stopped
     user: ${PUID}:${PGID}
