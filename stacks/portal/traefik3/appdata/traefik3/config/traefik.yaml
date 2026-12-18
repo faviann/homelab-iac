@@ -90,13 +90,12 @@ certificatesResolvers:
           - "1.1.1.1:53"
           - "1.0.0.1:53"
         propagation:
-          # Uncomment if you have issues pulling certificates through
-          # Cloudflare: setting this to true disables waiting for the TXT
-          # record to propagate to all authoritative name servers.
-          # disablePropagationCheck: true
-          # Uncomment along with disablePropagationCheck if needed to ensure
-          # the TXT record is ready before verification is attempted.
-          # delayBeforeCheck: 60s
+          # The LAN intercepts all outbound DNS, and its wildcard overrides
+          # answer _acme-challenge.<sub>.faviann.com with an A record, so a
+          # local TXT check never passes. Skip it; Let's Encrypt checks from
+          # outside after the delay.
+          disableChecks: true
+          delayBeforeChecks: 30s
 
 providers:
   docker:
