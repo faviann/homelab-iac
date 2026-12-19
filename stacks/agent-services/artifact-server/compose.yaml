@@ -11,7 +11,7 @@ services:
   # empty volume once and is a no-op on every later deploy. The admin email is
   # read only then; changing it later does nothing.
   init:
-    image: ghcr.io/plannotator/artifact-server:v0.1.2@sha256:e832267831dddd905d158aeeb6b331ef314c7d4737c8769d7bd335b91bd43055
+    image: ghcr.io/plannotator/artifact-server:v0.2.0@sha256:a8addd4b2277fe18e40e9d37fa8c736e4924b67fefff76ec042342e47ae29092
     container_name: artifact-server-init
     restart: "no"
     user: "${PUID}:${PGID}"
@@ -25,7 +25,7 @@ services:
       - ./appdata/artifact-server:/var/lib/artifact-server
 
   artifact-server:
-    image: ghcr.io/plannotator/artifact-server:v0.1.2@sha256:e832267831dddd905d158aeeb6b331ef314c7d4737c8769d7bd335b91bd43055
+    image: ghcr.io/plannotator/artifact-server:v0.2.0@sha256:a8addd4b2277fe18e40e9d37fa8c736e4924b67fefff76ec042342e47ae29092
     container_name: artifact-server
     restart: unless-stopped
     command: [start-compact, --data, /var/lib/artifact-server/data, --host, 0.0.0.0, --port, "8787"]
