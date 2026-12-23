@@ -2,8 +2,7 @@
 # Speed note: target-local compilation and semantic planning use the free
 # strategy because every scenario owns isolated observable state. Targeted-set
 # planning-barrier behavior is covered separately by the planning-barrier
-# fixture, so this matrix can exercise the same internal planning modules with
-# an explicitly open barrier.
+# fixture, so this matrix runs the same internal planning modules without it.
 - name: Initialize semantic lifecycle scenario planning
   hosts: lifecycle_scenarios
   connection: local
