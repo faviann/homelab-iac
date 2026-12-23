@@ -34,6 +34,16 @@ BITWARDEN_ITEM = {
     "login": {"password": None},
     "fields": [],
 }
+# Python resets its signal handlers early in its exit and destroys sys late in it.
+SIGNAL_WHILE_EXITING = """\
+import os, sys
+if sys.orig_argv[1:2] == [{operations!r}]:
+    class Late:
+        def __del__(self, mkdir=os.mkdir, kill=os.kill, pid=os.getpid()):
+            mkdir({sent!r})
+            kill(pid, {number})
+    sys.late = Late()
+"""
 # Only a hang reaches this; a loaded machine must not.
 TIMEOUT = 300
 
@@ -104,6 +114,7 @@ class VaultRepo:
         self.home = directory / "home"
         self.state = directory / "state"
         self.secret = uuid.uuid4().hex
+        self.sent_while_exiting: Path | None = None
         self.vault = self.root / "inventory/vault.yml"
         self.passphrase_file = self.home / ".ansible/vault-pass"
         for path in (self.vault, self.passphrase_file, self.state / "events.jsonl"):
@@ -226,6 +237,21 @@ class VaultRepo:
             output.append(transcript)
         return returncode, transcript
 
+    def signal_while_exiting(self, number: signal.Signals) -> None:
+        """Signal the operations while Python exits. A signal to the whole foreground group
+        can arrive then, because uv passes on its own copy."""
+        site = self.directory / "site"
+        site.mkdir()
+        self.sent_while_exiting = self.state / "sent-while-exiting"
+        (site / "sitecustomize.py").write_text(
+            SIGNAL_WHILE_EXITING.format(
+                operations=str(self.root / "scripts/vault_operations.py"),
+                sent=str(self.sent_while_exiting),
+                number=int(number),
+            )
+        )
+        self.env["PYTHONPATH"] = str(site)
+
     def git(self, *args: str, input: str = "") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
@@ -244,6 +270,7 @@ class VaultRepo:
         output: list[str] = []
         yield output
         assert self.secret not in "".join(output)
+        assert self.sent_while_exiting is None or self.sent_while_exiting.exists()
         if vault != (self.vault.read_bytes() if self.vault.exists() else None):
             assert self.vault.read_bytes().startswith(HEADER)
         # rotate keeps ciphertext copies in ~/.ansible on purpose.
