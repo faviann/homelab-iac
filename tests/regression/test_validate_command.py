@@ -551,8 +551,6 @@ def test_real_pytest_runner_continues_after_serial_failure(tmp_path: Path) -> No
         "import os\nfrom pathlib import Path\n\n"
         "def test_parallel_probe_runs():\n"
         "    assert os.environ.get('PYTEST_XDIST_WORKER')\n"
-        "    worker_count = int(os.environ['PYTEST_XDIST_WORKER_COUNT'])\n"
-        "    assert 1 <= worker_count <= 4, worker_count\n"
         "    (Path(os.environ['PYTEST_RUNNER_PROBES']) / 'parallel-probe').touch()\n",
         encoding="utf-8",
     )

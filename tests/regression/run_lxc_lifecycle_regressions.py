@@ -115,10 +115,9 @@ POOLED_SCRIPTS = tuple(
     script for script in FULL_ONLY_SCRIPTS if script not in SERIAL_ONLY_SCRIPTS
 )
 
-# Issue #319 measured this bound end to end (658.8s serial -> 399.4s bounded on
-# the reference workstation) and validated no other value: no worker-count
-# search was run and the bound is deliberately not derived from CPU count.
-POOL_MAX_WORKERS = 2
+# Not derived from CPU count: each launcher starts its own processes, and lint
+# and pytest run beside the pool.
+POOL_MAX_WORKERS = 4
 
 REGISTERED_SCRIPTS = FAST_SCRIPTS + FULL_ONLY_SCRIPTS
 

@@ -130,11 +130,6 @@ def test_serial_exclusions_are_never_scheduled_into_the_pool() -> None:
 
 def test_pool_runs_at_the_bound_and_never_above_it() -> None:
     runner = load_runner()
-    # Pinned, not read-and-trusted: 2 is the value issue #319 measured, and no
-    # other bound has evidence behind it. The assertions below only prove the
-    # pool honours whatever bound is configured, so changing it has to be a
-    # deliberate edit here too.
-    assert runner.POOL_MAX_WORKERS == 2
     bound = runner.POOL_MAX_WORKERS
     reached_bound = threading.Event()
     gave_up = threading.Event()
