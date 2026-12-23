@@ -678,33 +678,37 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
         )
 
 
-def assert_containers_includes_unreserved_node_container(*, deny_audit: bool = False) -> None:
+def assert_containers_lists_whole_node_only_with_audit_authority() -> None:
     with tempfile.TemporaryDirectory(prefix="inspect-containers-live-") as temp_dir:
         temp_root = Path(temp_dir)
         certificate = temp_root / "certificate.pem"
         private_key = temp_root / "private-key.pem"
         generate_localhost_certificate(certificate, private_key)
-        with local_proxmox_server(
-            certificate,
-            private_key,
-            denied_audit_paths=("/vms",) if deny_audit else (),
-        ) as server:
+        with (
+            local_proxmox_server(certificate, private_key) as allowed,
+            local_proxmox_server(
+                certificate, private_key, denied_audit_paths=("/vms",)
+            ) as denied,
+        ):
             env = live_fixture_environment(
                 temp_root,
                 f"""---
 all:
   children:
     proxmox_api:
+      vars:
+        ansible_connection: local
+        proxmox_api_host: 127.0.0.1
+        proxmox_api_user: {CONTROLLED_API_USER}
+        proxmox_api_token_id: {CONTROLLED_API_TOKEN_ID}
+        proxmox_api_token_secret: {CONTROLLED_API_TOKEN_SECRET}
+        proxmox_default_node: pve-a
+        proxmox_verify_ssl: false
       hosts:
-        api_fixture:
-          ansible_connection: local
-          proxmox_api_host: 127.0.0.1
-          proxmox_api_port: {server.server_address[1]}
-          proxmox_api_user: {CONTROLLED_API_USER}
-          proxmox_api_token_id: {CONTROLLED_API_TOKEN_ID}
-          proxmox_api_token_secret: {CONTROLLED_API_TOKEN_SECRET}
-          proxmox_default_node: pve-a
-          proxmox_verify_ssl: false
+        allowed:
+          proxmox_api_port: {allowed.server_address[1]}
+        denied:
+          proxmox_api_port: {denied.server_address[1]}
     lxcs:
       hosts:
         reserved_fixture:
@@ -713,14 +717,14 @@ all:
             )
             result = run_inspect("containers", env=env)
     output = f"{result.stdout}\n{result.stderr}"
-    if deny_audit:
-        if (
-            result.returncode == 0
-            or "VM.Audit" not in output
-            or any(path in server.requested_paths for path in LXC_API_PATHS)
-        ):
-            raise AssertionError(f"containers accepted an incomplete observation:\n{output}")
-    elif result.returncode != 0 or "5105" not in output or "removal-request" not in output:
+    if (
+        result.returncode == 0
+        or "VM.Audit" not in output
+        or any(path in denied.requested_paths for path in LXC_API_PATHS)
+    ):
+        raise AssertionError(f"containers accepted an incomplete observation:\n{output}")
+    # Only the allowed host can have listed it: the denied one was never asked.
+    if "5105" not in output or "removal-request" not in output:
         raise AssertionError(f"containers omitted the unreserved node container:\n{output}")
     for credential_value in (
         CONTROLLED_API_USER,
@@ -859,8 +863,7 @@ def main() -> int:
         assert_probe_rejects_invalid_urls_before_live_execution()
         assert_exclusive_contention_names_holder()
         assert_connectivity_trusts_only_keys_pinned_through_proxmox()
-        assert_containers_includes_unreserved_node_container()
-        assert_containers_includes_unreserved_node_container(deny_audit=True)
+        assert_containers_lists_whole_node_only_with_audit_authority()
         assert_credentials_walks_permission_ladder_without_disclosure()
         assert_public_plan_fails_before_effects_when_proxmox_trust_is_missing()
     except AssertionError as error:
