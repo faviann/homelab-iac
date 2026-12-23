@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -21,6 +22,7 @@ LAUNCHER_TESTS = "tests/regression/test_lifecycle_launchers.py"
 DECISION = "lxc_lifecycle_decision_launcher.py"
 BARRIER = "lxc_lifecycle_planning_barrier_launcher.py"
 RUN_LOCK = "lifecycle_run_lock_launcher.py"
+TIMING_SENSITIVE = {RUN_LOCK, "proxmox_lxc_host_config_readiness_deadline_launcher.py"}
 
 # Seconds before a stuck run fails its test. A healthy one takes under one.
 DEADLINE = 20
@@ -49,6 +51,12 @@ with open("calls", "a") as calls:
     }}) + "\\n")
 os.execv("/bin/bash", ["bash", "-c", os.environ.get("FAKE_" + step.upper(), "")])
 """
+
+
+def background_job_signals() -> None:
+    """A background job starts with SIGINT ignored. SIGHUP is ignored only under nohup."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
 
 
 class Validate:
@@ -82,13 +90,17 @@ class Validate:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            # What a job started in the background inherits.
-            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN),
+            preexec_fn=background_job_signals,
         ) as process:
             try:
                 yield process
             finally:
-                process.kill()
+                # Ask first, so that a stuck run still stops its steps.
+                process.terminate()
+                try:
+                    process.wait(timeout=DEADLINE)
+                except subprocess.TimeoutExpired:
+                    process.kill()
 
     def run(self, *arguments: str, **steps: str) -> subprocess.CompletedProcess[str]:
         with self.start(*arguments, **steps) as process:
@@ -200,7 +212,20 @@ def test_a_failed_collection_install_stops_before_any_gate(validate: Validate) -
     assert validate.steps == ["collections"]
 
 
-STUBBORN = "(trap '' INT TERM; exec sleep 300) & echo $! >{0}-child; echo $$ >{0}-leader; mv {0}-child {0}; exec sleep 300"
+@pytest.mark.parametrize("operation", [(), ("lint",)])
+def test_every_lint_failure_fails_the_run(validate: Validate, operation: tuple[str, ...]) -> None:
+    # 5 means "no tests" from pytest, but is a failure from ansible-lint.
+    result = validate.run(*operation, lint="exit 5")
+
+    assert result.returncode == 5
+    assert result.stderr.endswith("validate.sh: failed: lint\n")
+
+
+# Builtins only: bash drops a SIGINT that lands while it waits for a command.
+STUBBORN = (
+    "(trap '' HUP INT TERM; exec sleep 300) & "
+    "echo $! >{0}-child; echo $$ >{0}-leader; : >{0}; exec sleep 300"
+)
 
 
 def test_a_lint_failure_stops_the_tests(validate: Validate) -> None:
@@ -216,7 +241,7 @@ def test_a_lint_failure_stops_the_tests(validate: Validate) -> None:
 
 
 @pytest.mark.parametrize("operation", [(), ("tests",)])
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_an_interrupted_run_leaves_no_process_behind(
     validate: Validate, operation: tuple[str, ...], number: signal.Signals
 ) -> None:
@@ -231,7 +256,7 @@ def test_an_interrupted_run_leaves_no_process_behind(
 
 
 def assert_gone(validate: Validate, *steps: str) -> None:
-    pids = [int((validate.state / f"{step}{part}").read_text()) for step in steps for part in ("", "-leader")]
+    pids = [int((validate.state / f"{step}{part}").read_text()) for step in steps for part in ("-child", "-leader")]
     # A killed orphan stays visible until init reaps it.
     deadline = time.monotonic() + DEADLINE
     while any(map(alive, pids)) and time.monotonic() < deadline:
@@ -317,14 +342,23 @@ def test_lifecycle_selects_launchers(
     for call in validate.calls:
         assert call["argv"][-len(selected) :] == node_ids
         assert "--exitfirst" not in call["argv"]
-    # Real pytest finds a test behind every node ID.
-    collected = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "--quiet", *node_ids],
+    # Real pytest finds a test behind every node ID, and only the serial step,
+    # which has no workers, gets the launchers that discriminate on time.
+    serial, parallel = (call["argv"][3:] for call in validate.calls)
+    assert serial[:2] == ["-n", "0"]
+    assert collected(serial) == {name for name in selected if name in TIMING_SENSITIVE}
+    assert collected(parallel) == {name for name in selected if name not in TIMING_SENSITIVE}
+
+
+def collected(arguments: list[str]) -> set[str]:
+    listing = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-qq", *arguments],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
     )
-    assert collected.returncode == 0, collected.stdout + collected.stderr
+    assert listing.returncode in (0, 5), listing.stdout + listing.stderr
+    return set(re.findall(r"^\S+::test_launcher\[(.+)\]$", listing.stdout, re.MULTILINE))
 
 
 @pytest.mark.parametrize(

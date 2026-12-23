@@ -87,8 +87,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
 class Step:
     name: str
     argv: Sequence[str]
-    # Statuses after which later stages still run.
-    continue_on: frozenset[int] = frozenset({0})
+    passing: frozenset[int] = frozenset({0})
+    # Failures after which later stages still run.
+    tolerated: frozenset[int] = frozenset()
 
 
 # Steps in one stage run together. Stages run in order.
@@ -108,8 +109,9 @@ LINT = Step("lint", uv_run("ansible-lint"))
 
 def pytest_steps(*arguments: str, fail_fast: bool = False) -> tuple[Step, Step]:
     """The tests that may overlap, and the ones that must run alone."""
+    passing = frozenset({0, NO_TESTS})
     # pytest exits 1 for failed tests.
-    continue_on = frozenset({0, NO_TESTS} if fail_fast else {0, 1, NO_TESTS})
+    tolerated = frozenset() if fail_fast else frozenset({1})
     if fail_fast:
         arguments = ("--exitfirst", *arguments)
     parallel = ("-n", str(PYTEST_WORKERS), "--dist=worksteal", "--max-worker-restart=0")
@@ -117,12 +119,14 @@ def pytest_steps(*arguments: str, fail_fast: bool = False) -> tuple[Step, Step]:
         Step(
             "parallel tests",
             uv_run("pytest", *parallel, "-m", "not serial", *arguments),
-            continue_on,
+            passing,
+            tolerated,
         ),
         Step(
             "serial tests",
             uv_run("pytest", "-n", "0", "-m", "serial", *arguments),
-            continue_on,
+            passing,
+            tolerated,
         ),
     )
 
@@ -148,7 +152,10 @@ def plan(options: argparse.Namespace) -> list[Stage]:
     return [[serial], [parallel]]
 
 
-STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
+# A closed terminal stops the run too, unless nohup asked to outlive it.
+STOP_SIGNALS = {signal.SIGINT, signal.SIGTERM} | (
+    {signal.SIGHUP} if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN else set()
+)
 EVENTS = STOP_SIGNALS | {signal.SIGCHLD}
 
 
@@ -203,8 +210,6 @@ def run_stage(stage: Stage, environment: Mapping[str, str], scratch: Path) -> di
             step = running.pop(pid)
             if not stopping:
                 statuses[step.name] = status
-                if together:
-                    report(step, status, scratch)
             if step is LINT and status:
                 stop(signal.SIGTERM)
     if interrupted_by:
@@ -221,19 +226,24 @@ def report(step: Step, status: int, scratch: Path) -> None:
 
 def run(stages: Sequence[Stage], environment: Mapping[str, str], scratch: Path) -> int:
     statuses: dict[str, int] = {}
-    broken = 0
+    failed: list[str] = []
     for stage in stages:
         statuses |= run_stage(stage, environment, scratch)
+        go_on = True
         for step in stage:
-            status = statuses.get(step.name, 0)
-            if status not in step.continue_on:
-                broken = broken or status
-        if broken:
+            status = statuses.get(step.name)  # None when it was stopped
+            if status is None:
+                continue
+            if len(stage) > 1:
+                report(step, status, scratch)
+            if status not in step.passing:
+                failed.append(step.name)
+                go_on = go_on and status in step.tolerated
+        if not go_on:
             break
-    failed = [name for name, status in statuses.items() if status not in (0, NO_TESTS)]
     if failed:
         print(f"validate.sh: failed: {', '.join(failed)}", file=sys.stderr)
-        return broken or 1
+        return statuses[failed[0]]
     # One of the two test steps may select nothing, but not both.
     return NO_TESTS if list(statuses.values()).count(NO_TESTS) == 2 else 0
 
