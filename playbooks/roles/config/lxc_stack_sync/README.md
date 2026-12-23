@@ -36,7 +36,9 @@ folder there, belongs to no stack and does not deploy.
 
 A deployed stack is stale when neither the source nor `docker-agents` accounts
 for it, whatever this run's scope. A run with `stack_filter` quarantines nothing.
-When the source folder is missing, a deployed stack fails the run instead.
+When the source folder is missing, a deployed stack fails the run instead. A
+source that is not a folder, or holds a folder or regular file the control node
+cannot read, always fails the run, even when that file would not deploy.
 
 ## Compose Declarations
 

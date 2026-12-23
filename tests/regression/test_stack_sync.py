@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
+import pytest
 import yaml
 
 from ansible_test_helper import ansible_playbook_command
@@ -254,3 +255,35 @@ def test_reject_then_check_then_apply_then_apply_again(tmp_path: Path) -> None:
     }
     assert snapshot(host.shared) == before
     assert not [call for call in host.docker_calls() if "down" in call or "--force-recreate" in call]
+
+
+@pytest.mark.parametrize("unreadable", ["myapp/config.ini", "myapp", "."])
+def test_a_source_that_cannot_be_read_in_full_stops_the_run(tmp_path: Path, unreadable: str) -> None:
+    host = Host(tmp_path)
+    write(host.source, {"myapp/compose.yaml": "services: {}\n", "myapp/config.ini": "new"})
+    path = host.source / unreadable
+    usual_mode = mode(path)
+    path.chmod(0)
+    try:
+        assert_refused_untouched(host, path)
+    finally:
+        path.chmod(usual_mode)
+
+
+def test_a_source_that_is_not_a_folder_stops_the_run(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.source.rmdir()
+    host.source.write_text("")
+    assert_refused_untouched(host, host.source)
+
+
+def assert_refused_untouched(host: Host, path: Path) -> None:
+    # retired/ is really gone from the source, so any run that goes on moves it.
+    write(host.stacks, {f"{stack}/compose.yaml": "services: {}\n" for stack in ("myapp", "retired")})
+    before = snapshot(host.shared)
+    result, _ = host.sync()
+    assert snapshot(host.shared) == before
+    assert host.docker_calls() == []
+    assert result.returncode != 0
+    assert "cannot be read in full" in result.stdout
+    assert str(path) in result.stdout
