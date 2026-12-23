@@ -249,10 +249,9 @@
       {%- endfor -%}
       {{ observations }}
 
-- name: Publish fleet preflight facts to targeted planners
+- name: Publish fleet preflight observations to targeted planners
   ansible.builtin.add_host:
     name: "{{ item }}"
-    proxmox_fleet_preflight_problems: "{{ proxmox_fleet_preflight_problems }}"
     lxc_validation_results: "{{ proxmox_fleet_target_observations }}"
   loop: "{{ proxmox_fleet_target_hosts }}"
   changed_when: false

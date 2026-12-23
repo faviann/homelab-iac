@@ -141,9 +141,11 @@ def run_case(limit: str) -> bool:
 def run_regressions() -> int:
     # VMID and hostname conflicts share one run: each is owned by its own
     # target, so either detector failing leaves that target blocked, not
-    # planning_failed, and the other target's evidence is unaffected. So is a
-    # target whose VMID Proxmox holds under another name.
-    if not run_case("target_conflict,conflict_peer,hostname_conflict,observed_conflict"):
+    # planning_failed, and the other target's evidence is unaffected. So are
+    # targets whose VMID or hostname Proxmox holds under another identity.
+    if not run_case(
+        "target_conflict,conflict_peer,hostname_conflict,observed_conflict,observed_name_conflict"
+    ):
         return 1
 
     role_interface = subprocess.run(
@@ -201,7 +203,7 @@ def run_regressions() -> int:
             str(INVENTORY),
             str(STANDALONE_PLAYBOOK),
             "--limit",
-            "target_conflict,removal_request,target_a,observed_conflict",
+            "target_conflict,removal_request,target_a,observed_conflict,observed_name_conflict",
             "--check",
         ],
         cwd=REPO_ROOT,
@@ -224,6 +226,7 @@ def run_regressions() -> int:
         "hostname 'target-a'",  # conflict with a VMID-less reservation
         "missing `default_domain` in inventory/host_vars/missing_domain.yml",  # ordinary configuration failure
         "Observed Proxmox identity conflicts with target 'observed_conflict'.",  # VMID held under another name
+        "Observed Proxmox identity conflicts with target 'observed_name_conflict'.",  # name held under another VMID
     )
     missing = [fragment for fragment in aggregate_fragments if fragment not in aggregate_report]
     if proc.returncode == 0 or missing:
