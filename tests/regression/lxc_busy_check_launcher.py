@@ -46,8 +46,6 @@ def main() -> int:
                 str(PLAYBOOK),
                 "-e",
                 f"lifecycle_test_state_dir={state_dir}",
-                "-e",
-                f"lxc_busy_check_deferral_file={state_dir / 'deferrals'}",
             ],
             cwd=REPO_ROOT,
             capture_output=True,
