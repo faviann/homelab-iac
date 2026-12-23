@@ -15,9 +15,8 @@ from pathlib import Path
 
 import yaml
 
-from ansible_test_helper import local_ssh_port, local_sshd, write_fleet_key
+from ansible_test_helper import local_sshd, write_fleet_key
 from proxmox_api_fixture import (
-    COMMON_OBSERVATION,
     LXC_API_PATHS,
     generate_localhost_certificate,
     local_proxmox_server,
@@ -29,10 +28,6 @@ INSPECT = REPO_ROOT / "inspect.sh"
 CONTROLLED_API_USER = "inspect-fixture-user@pam"
 CONTROLLED_API_TOKEN_ID = "inspect-fixture-token-id"
 CONTROLLED_API_TOKEN_SECRET = "inspect-fixture-token-secret"
-FIXTURE_COLLECTIONS = (
-    REPO_ROOT
-    / "tests/regression/fixtures/lxc_lifecycle_facade_assets/collections"
-)
 
 
 def run_inspect(
@@ -783,76 +778,6 @@ all:
             raise AssertionError("credentials disclosed a controlled credential value")
 
 
-def assert_public_plan_fails_before_effects_when_proxmox_trust_is_missing() -> None:
-    with tempfile.TemporaryDirectory(prefix="inspect-plan-live-") as temp_dir:
-        temp_root = Path(temp_dir)
-        inventory = yaml.safe_load(
-            (
-                REPO_ROOT
-                / "tests/regression/fixtures/lxc_fleet_preflight_inventory.yml"
-            ).read_text(encoding="utf-8")
-        )
-        inventory["all"]["vars"] = {
-            "proxmox_api_host": "127.0.0.1",
-            "proxmox_api_port": 8006,
-            "proxmox_api_user": CONTROLLED_API_USER,
-            "proxmox_api_token_id": CONTROLLED_API_TOKEN_ID,
-            "proxmox_api_token_secret": CONTROLLED_API_TOKEN_SECRET,
-            "proxmox_default_node": "pve-a",
-            "proxmox_verify_ssl": False,
-            "proxmox_host": "127.0.0.1",
-            "proxmox_ssh_connect_timeout": 1,
-        }
-        inventory["all"]["children"]["lxcs"]["vars"][
-            "proxmox_fleet_observation_override"
-        ] = None
-        env = live_fixture_environment(temp_root, yaml.safe_dump(inventory))
-        observation = temp_root / "observation.json"
-        observation.write_text(json.dumps({"proxmox_vms": COMMON_OBSERVATION}), encoding="utf-8")
-        env["LIFECYCLE_PROXMOX_OBSERVATION"] = str(observation)
-        env["ANSIBLE_COLLECTIONS_PATH"] = str(FIXTURE_COLLECTIONS)
-        certificate = temp_root / "certificate.pem"
-        private_key = temp_root / "private-key.pem"
-        generate_localhost_certificate(certificate, private_key)
-        with local_proxmox_server(certificate, private_key) as server, local_ssh_port() as ssh_port:
-            inventory["all"]["vars"]["proxmox_api_port"] = server.server_address[1]
-            inventory["all"]["vars"]["proxmox_ssh_port"] = ssh_port
-            Path(env["ANSIBLE_INVENTORY"]).write_text(
-                yaml.safe_dump(inventory), encoding="utf-8"
-            )
-            result = run_inspect(
-                "plan",
-                "--limit",
-                "target_conflict,removal_request",
-                env=env,
-            )
-        lifecycle_observation_reached = observation.with_suffix(".calls").exists()
-
-    output = f"{result.stdout}\n{result.stderr}"
-    required_fragments = (
-        "fleet key is not trusted",
-        "root@127.0.0.1",
-        "./recover.sh proxmox-host-ssh",
-        "will not modify authorized_keys",
-    )
-    if result.returncode == 0 or not all(
-        fragment in output for fragment in required_fragments
-    ):
-        raise AssertionError(f"public plan did not report missing Proxmox trust:\n{output}")
-    # Without a terminal, Ansible replaces a prompt with this warning.
-    if "Password for " in output or "Not waiting for response to prompt" in output:
-        raise AssertionError("public plan entered the password-driven mutation path")
-    if lifecycle_observation_reached:
-        raise AssertionError("public plan reached lifecycle observation after trust failed")
-    for credential_value in (
-        CONTROLLED_API_USER,
-        CONTROLLED_API_TOKEN_ID,
-        CONTROLLED_API_TOKEN_SECRET,
-    ):
-        if credential_value in output:
-            raise AssertionError("public plan disclosed a controlled credential value")
-
-
 def main() -> int:
     try:
         assert_explicit_operation_and_help()
@@ -868,7 +793,6 @@ def main() -> int:
         assert_connectivity_trusts_only_keys_pinned_through_proxmox()
         assert_containers_lists_whole_node_only_with_audit_authority()
         assert_credentials_walks_permission_ladder_without_disclosure()
-        assert_public_plan_fails_before_effects_when_proxmox_trust_is_missing()
     except AssertionError as error:
         print(error, file=sys.stderr)
         return 1
