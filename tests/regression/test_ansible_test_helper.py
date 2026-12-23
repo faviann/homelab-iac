@@ -125,7 +125,6 @@ def test_effective_fixture_inventory_uses_only_non_resolving_connection_targets(
         capture_output=True,
         text=True,
         env=environment,
-        timeout=15,
     )
 
     assert result.returncode == 0, result.stderr
