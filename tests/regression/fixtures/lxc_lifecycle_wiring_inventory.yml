@@ -25,6 +25,11 @@ all:
         proxmox_lifecycle_intent: provision_only
         proxmox_fleet_observation_override:
           containers: []
+        # The lifecycle must pass its compiled guest-bootstrap slice over this.
+        lxc_ssh_key_injector_guest_bootstrap:
+          vmid: 9999
+          hostname: ambient-host
+          pubkey: ssh-ed25519 AAAAAMBIENT ambient@test
       hosts:
         wiring_target:
           proxmox_lxc:
@@ -39,6 +44,7 @@ all:
               net0: name=eth0,bridge=vmbr0,ip=dhcp
             pubkey: ssh-ed25519 AAAAAWIRING lifecycle@test
         wiring_peer:
+          proxmox_lifecycle_intent: validate_only
           proxmox_api_token_secret: "{{ lifecycle_wiring_peer_token | default('controlled-api-token') }}"
           proxmox_lxc:
             vmid: 7202

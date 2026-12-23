@@ -2,24 +2,31 @@
 - name: Exercise the actual production lifecycle wrapper
   ansible.builtin.import_playbook: ../../../playbooks/lifecycle-lxcs.yml
 
-- name: Assert the production lifecycle summary covers every targeted LXC
+- name: Assert what the production lifecycle did and reported for every targeted LXC
   hosts: lxcs
-  connection: local
   gather_facts: false
   tasks:
-    - name: Assert production lifecycle summary includes every targeted LXC
+    - name: Assert one LXC went through every stage and its validated peer through none
       ansible.builtin.assert:
         that:
+          - results.keys() | sort == ['wiring_peer', 'wiring_target']
+          - results.wiring_target.outcome.status == 'ensured'
+          - results.wiring_target.observations.before.runtime_state == 'absent'
+          - results.wiring_target.observations.after.runtime_state == 'running'
+          # The guest-access stage queries status and config again before it writes.
           - >-
-            hostvars.localhost.proxmox_lifecycle_target_hosts | sort
-            == ['wiring_target', 'wiring_peer'] | sort
+            lookup('file', lifecycle_test_state_dir ~ '/7201.events').splitlines()
+            == ['api_reconciliation', 'container_transition', 'host_reconciliation', 'runtime_refresh',
+                'runtime_refresh', 'host_reconciliation', 'access_restoration']
           - >-
-            hostvars.localhost.lxc_lifecycle_results.keys() | list | sort
-            == ['wiring_target', 'wiring_peer'] | sort
-          - >-
-            hostvars.localhost.lxc_lifecycle_results.wiring_target.outcome.status
-            == 'ensured'
-          - >-
-            hostvars.localhost.lxc_lifecycle_results.wiring_peer.outcome.status
-            == 'ensured'
+            lookup('file', lifecycle_test_state_dir ~ '/7201.authorized_keys')
+            == 'ssh-ed25519 AAAAAWIRING lifecycle@test'
+          - results.wiring_peer.outcome.status == 'validated'
+          - lookup('file', lifecycle_test_state_dir ~ '/7202.events') == ''
+        fail_msg: >-
+          results={{ results }}
+          events={{ lookup('file', lifecycle_test_state_dir ~ '/7201.events').splitlines() }}
+          peer events={{ lookup('file', lifecycle_test_state_dir ~ '/7202.events').splitlines() }}
+      vars:
+        results: "{{ hostvars.localhost.lxc_lifecycle_results }}"
       run_once: true

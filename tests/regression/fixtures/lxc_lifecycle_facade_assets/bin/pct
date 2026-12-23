@@ -29,6 +29,8 @@ case "$1" in
     case "$command" in
       *CHANGED=*)
         echo access_restoration >> "$LIFECYCLE_TEST_STATE_DIR/$vmid.events"
+        for pubkey; do :; done
+        printf '%s' "$pubkey" | base64 -d >> "$LIFECYCLE_TEST_STATE_DIR/$vmid.authorized_keys"
         echo "CHANGED=1"
         ;;
       *'grep -cxF'*)
