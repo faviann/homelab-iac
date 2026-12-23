@@ -30,3 +30,36 @@
       vars:
         results: "{{ hostvars.localhost.lxc_lifecycle_results }}"
       run_once: true
+
+- name: Assert what re-observation makes of an LXC it cannot see
+  hosts: wiring_peer
+  gather_facts: false
+  tasks:
+    - name: Re-observe the peer, which Proxmox reports as missing
+      ansible.builtin.include_role:
+        name: provisioning/proxmox_lxc_lifecycle
+        tasks_from: observe_runtime_state
+
+    - name: Assert a missing LXC is observed as absent
+      ansible.builtin.assert:
+        that: proxmox_lifecycle_observed_runtime_state == 'absent'
+
+    - name: Require any other pct failure to stop the observation
+      block:
+        - name: Re-observe an LXC whose state file is gone, which pct cannot answer for
+          ansible.builtin.include_role:
+            name: provisioning/proxmox_lxc_lifecycle
+            tasks_from: observe_runtime_state
+          vars:
+            proxmox_lxc_contract:
+              api_spec:
+                vmid: 7203
+
+        - name: Reject a state derived from the failure
+          ansible.builtin.fail:
+            msg: "A failed pct status was observed as {{ proxmox_lifecycle_observed_runtime_state }}"
+      rescue:
+        - name: Assert the pct failure itself stopped the observation
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search("'pct status 7203' failed")
+            fail_msg: "{{ ansible_failed_result.msg }}"
