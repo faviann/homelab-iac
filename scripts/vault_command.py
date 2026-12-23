@@ -77,7 +77,7 @@ def parse(arguments: Sequence[str]) -> argparse.Namespace:
 
     transfer = operations.add_parser("set")
     transfer.add_argument("key", type=word)
-    transfer.add_argument("--from-file", type=word, required=True)
+    transfer.add_argument("--from-file", required=True)
     transfer.add_argument("--strip-final-newline", action="store_true")
     mode = transfer.add_mutually_exclusive_group(required=True)
     mode.add_argument("--create", action=Once, nargs=0, const="create", dest="mode")

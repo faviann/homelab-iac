@@ -3,10 +3,8 @@
 import base64
 import json
 import os
-import secrets
 import shutil
 import signal
-import string
 import sys
 from pathlib import Path
 
@@ -31,11 +29,6 @@ elif args == ["sync"]:
     print("Syncing complete.")
 elif args[:2] == ["get", "item"] and args[2] in (item["name"], item["id"]):
     print(json.dumps(item))
-# Delete `generate` and `encode` with the Bash implementation, their only caller.
-elif args[:1] == ["generate"]:
-    print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32)))
-elif args == ["encode"]:
-    print(base64.b64encode(sys.stdin.buffer.read()).decode("ascii"))
 elif args == ["edit", "item", item["id"]] and mode != "edit-fails":
     edited = json.loads(base64.b64decode(sys.stdin.buffer.read()))
     if not at_publish.exists():

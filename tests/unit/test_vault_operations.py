@@ -145,3 +145,21 @@ def test_a_second_change_is_refused_while_the_first_holds_the_vault(
     assert "another vault command is changing this vault" in capfd.readouterr().err
     assert_untouched(vault, original)
     assert vault_operations.main(UNSET) == 0
+
+
+def test_a_file_owned_by_someone_else_is_refused(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "source"
+    source.write_text(PLANTED, encoding="utf-8")
+    source.chmod(0o600)
+    original = vault.read_bytes()
+    monkeypatch.setattr(os, "getuid", lambda: source.stat().st_uid + 1)
+
+    assert vault_operations.main(["set", "added", "--from-file", str(source), "--create"]) == 1
+    assert "only you can access" in capfd.readouterr().err
+    assert_untouched(vault, original)
+
+    with pytest.raises(SystemExit):
+        vault_operations.main(["check"])
+    assert "passphrase ownership: FAIL" in capfd.readouterr().out

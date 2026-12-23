@@ -32,11 +32,6 @@ CREDENTIAL_KEYS = [
 Arrange = Callable[[VaultRepo], object]
 
 
-def bash_bug(reason: str) -> pytest.MarkDecorator:
-    """A bug of the Bash implementation. Remove the mark with the bug."""
-    return pytest.mark.xfail(reason=reason, raises=AssertionError, strict=True)
-
-
 def credentials(*values: object) -> str:
     """The three required keys as YAML lines, without those given as None."""
     return "".join(
@@ -445,7 +440,6 @@ def test_an_interrupted_configure_keeps_the_original_bytes(repo: VaultRepo) -> N
     assert repo.vault.read_bytes() == before
 
 
-@bash_bug("nothing locks the vault, so the later publish drops the earlier change")
 def test_overlapping_changes_do_not_lose_one(repo: VaultRepo, tmp_path: Path) -> None:
     source = source_file(repo, tmp_path / "source")
     repo.env["VAULT_TEST_EDITOR_RUNS"] = json.dumps(
@@ -505,7 +499,6 @@ def test_set_replaces_a_key_in_place_and_strips_one_newline_on_request(
     assert repo.read().endswith(after)
 
 
-@bash_bug("ruamel leaves text unquoted that YAML 1.1 reads as another type")
 @pytest.mark.parametrize("value", ["yes", "on", "12:34"])
 def test_set_stores_text_that_ansible_reads_back_as_the_same_text(
     repo: VaultRepo, tmp_path: Path, value: str
@@ -970,7 +963,6 @@ def test_rotate_changes_nothing_when_bitwarden_did_not_take_the_passphrase(
     assert not [call for call in calls(repo) if call[0] == "chezmoi"]
 
 
-@bash_bug("a publish that did not report success is rolled back unasked")
 @pytest.mark.parametrize("bw", ["fails-after-edit", "interrupted-after-edit"])
 def test_rotate_keeps_the_vault_open_to_the_passphrase_bitwarden_took(
     repo: VaultRepo, bw: str
@@ -995,6 +987,10 @@ def test_rotate_keeps_the_local_pair_when_bitwarden_cannot_say_and_a_rerun_repai
     assert returncode == 1, output
     assert_fail_line(output, "rotate")
     assert_local_state_unrotated(repo, before)
+    # Should chezmoi replace the live passphrase anyway, this is what it opens.
+    [unpublished] = repo.passphrase_file.parent.glob("vault.yml.new.*")
+    assert str(unpublished) in output
+    assert decrypt(unpublished.read_bytes(), str(repo.bitwarden()["notes"])) == plaintext(repo)
 
     del repo.env["VAULT_TEST_BW"]
     returncode, output = rotate(repo)
