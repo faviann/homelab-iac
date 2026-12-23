@@ -78,11 +78,17 @@ def run_planning() -> bool:
                 [
                     *ANSIBLE_PLAYBOOK, "-i", str(INVENTORY), str(PLAYBOOK),
                     "--extra-vars", json.dumps(extra_vars), "--check",
+                    "-vvv",
                 ],
                 cwd=REPO_ROOT,
                 capture_output=True,
                 text=True,
-                env={**ENVIRONMENT, "LIFECYCLE_PROXMOX_OBSERVATION": str(observations["listed"])},
+                env={
+                    **ENVIRONMENT,
+                    "LIFECYCLE_PROXMOX_OBSERVATION": str(observations["listed"]),
+                    # With -vvv, a task without no_log prints its credentials.
+                    "ANSIBLE_INJECT_INVOCATION": "true",
+                },
             )
         # One listing per targeted set, in check mode too, and none for the set
         # whose permission check failed.
