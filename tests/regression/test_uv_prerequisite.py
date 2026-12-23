@@ -40,10 +40,11 @@ def without_uv(tmp_path: Path) -> dict[str, str]:
         shim.write_text(RECORDING_SHIM, encoding="utf-8")
         shim.chmod(0o755)
     # The ordinary commands the seams run before their uv check: dirname to find
-    # the project, stat and id for vault.sh set's source authorization, and
-    # mktemp and rm for run.sh's busy-check deferral file.
+    # the project, stat and id for vault.sh set's source authorization,
+    # mktemp and rm for the vault's temporary files, and python3 and hostname for
+    # run.sh.
     # PATH holds only these and the shims, so no host uv can be found.
-    for name in ("dirname", "stat", "id", "mktemp", "rm"):
+    for name in ("dirname", "stat", "id", "mktemp", "rm", "python3", "hostname"):
         (bin_dir / name).symlink_to(shutil.which(name))
     assert shutil.which("uv", path=str(bin_dir)) is None
     (tmp_path / "home").mkdir()
@@ -122,6 +123,7 @@ def test_interactive_vault_mutation_reports_missing_uv_once_it_has_a_tty(
     [
         pytest.param(("setup.sh",), id="setup"),
         pytest.param(("validate.sh", "--bogus"), id="validate"),
+        pytest.param(("run.sh", "--bogus"), id="run"),
         pytest.param(("inspect.sh", "vars", "--bogus"), id="inspect-vars"),
         pytest.param(("vault.sh", "set", "vault_example"), id="vault-set"),
     ],

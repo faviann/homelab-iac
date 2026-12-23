@@ -498,21 +498,14 @@ def assert_exclusive_contention_names_holder() -> None:
             temp_root = Path(temp_dir)
             env = controlled_environment(temp_root)
             lock_path = Path(env["HOME"]) / ".ansible/homelab-iac-lifecycle.lock"
-            holder_dir = Path(f"{lock_path}.holders")
-            holder_dir.mkdir(parents=True)
+            lock_path.parent.mkdir(parents=True)
             with lock_path.open("a", encoding="utf-8") as exclusive_holder:
                 fcntl.flock(exclusive_holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                (holder_dir / f"{os.getpid()}.holder").write_text(
-                    f"pid={os.getpid()} parent_pid={os.getpid()} "
-                    "worktree=/controlled/holder\n",
-                    encoding="utf-8",
-                )
                 result = run_inspect(operation, env=env)
             output = f"{result.stdout}\n{result.stderr}"
             if (
                 result.returncode != 75
-                or f"pid={os.getpid()}" not in output
-                or "worktree=/controlled/holder" not in output
+                or f"pid={os.getpid()} worktree={os.getcwd()}" not in output
                 or (temp_root / "capture.json").exists()
             ):
                 raise AssertionError(

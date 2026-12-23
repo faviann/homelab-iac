@@ -30,7 +30,7 @@ from scripts.live_dependencies import (  # noqa: E402
     reconcile,
 )
 
-PUBLIC_COMMANDS = ("run.sh", "inspect.sh", "recover.sh")
+PUBLIC_COMMANDS = ("scripts/run_lifecycle.py", "inspect.sh", "recover.sh")
 PLAYBOOK_TOKEN = re.compile(r"site\.yml|playbooks/[A-Za-z0-9_-]+\.yml")
 POISON_ROLE = "example.explodes"
 FAKE_UV = """#!/usr/bin/env python3
@@ -508,13 +508,6 @@ def run_boundary(
     write_executable(fixture_bin / "uv", RECORDING_UV)
     record = tmp_path / "uv-invocations.jsonl"
 
-    script = tmp_path / "boundary.sh"
-    script.write_text(
-        "set -euo pipefail\n"
-        f"source {REPO_ROOT / 'scripts/lib/live-execution.sh'}\n"
-        f"run_live_playbook {' '.join(arguments)}\n",
-        encoding="utf-8",
-    )
     environment = {
         **os.environ,
         "HOME": str(home),
@@ -525,7 +518,7 @@ def run_boundary(
 
     def invoke() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["bash", str(script)],
+            [sys.executable, "-m", "scripts.live_execution", "test", *arguments],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
@@ -538,10 +531,7 @@ def run_boundary(
         return invoke(), record
 
     lock_path = home / ".ansible" / "homelab-iac-lifecycle.lock"
-    Path(f"{lock_path}.holders").mkdir(parents=True)
     with lock_path.open("a", encoding="utf-8") as holder:
-        holder.write("pid=4242 worktree=/controlled/holder\n")
-        holder.flush()
         fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return invoke(), record
 
@@ -558,7 +548,7 @@ def test_lock_contention_short_circuits_before_any_reconciliation(
     )
 
     assert result.returncode == 75
-    assert "/controlled/holder" in result.stderr
+    assert f"pid={os.getpid()} worktree={os.getcwd()}" in result.stderr
     assert not record.exists()
 
 

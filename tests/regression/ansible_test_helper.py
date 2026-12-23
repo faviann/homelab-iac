@@ -28,8 +28,8 @@ FAKE_PROXMOX_SSH = """#!/bin/bash
 printf '%s\\n' "$@" >"$FAKE_SSH_ARGV"
 lock="$HOME/.ansible/homelab-iac-lifecycle.lock"
 flock --nonblock "$lock" true && { echo "ssh ran without the machine-local lock" >&2; exit 99; }
-for fd in /proc/$$/fd/* /proc/$PPID/fd/*; do
-    [[ "$(readlink "$fd")" == "$lock" ]] && { echo "ssh or its coproc inherited the machine-local lock" >&2; exit 98; }
+for fd in /proc/$$/fd/*; do
+    [[ "$(readlink "$fd")" == "$lock" ]] && { echo "ssh inherited the machine-local lock" >&2; exit 98; }
 done
 case "${FAKE_SSH_PROXMOX:-free}" in
     unreachable) echo "ssh: connect to host proxmox.lan port 22: No route to host" >&2; exit 255 ;;

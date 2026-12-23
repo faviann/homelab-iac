@@ -130,12 +130,11 @@ Live operations, meaning every `./run.sh` and `./recover.sh` form and every
 `~/.ansible/homelab-iac-lifecycle.lock`. Mutating operations take it
 exclusively. Audited read-only operations take it shared, so reads can overlap
 each other but never a mutation. A live operation that cannot take the lock
-stops at once with status `75`. There is no wait mode. When the holder is
-another live operation, the message names its process and worktree. A holder
-that took the lock directly, such as the stack-rename `flock` below, leaves no
-holder record. The message then cannot identify it,
-and any pid and worktree it prints were left in the lock file by an earlier
-lock implementation.
+stops at once with status `75`. There is no wait mode. The message names the
+holding process and its working directory, which for a live operation is its
+worktree. The kernel supplies both, so the message also names a playbook that
+outlived its wrapper and a holder that took the lock directly, such as the
+stack-rename `flock` below.
 
 The lock covers every worktree on one machine. Its path is under `$HOME`, so a
 run with a different home directory takes a different lock. ADR-0009 records
@@ -167,7 +166,7 @@ as an operation or option.
 
 **The internal-call rule.** A script may call `uv run --locked <tool>` directly
 if and only if that call contacts no managed host. Anything that contacts a
-managed host goes through `scripts/lib/live-execution.sh`, which owns the lock,
+managed host goes through `scripts/live_execution.py`, which owns the lock,
 the wrapper marker, dependency reconciliation, and the playbook call.
 
 ## Raw commands
@@ -319,8 +318,8 @@ Agent use of a documented raw command is a separate decision:
   - Any other non-zero status comes from SSH or the remote commands, and the
     move may be partial. Do not retry. Follow the escalation below.
 
-  While the move runs, a live operation started on this machine exits `75` and
-  cannot name this holder. The lock is machine-local, so it does not cover a
+  While the move runs, a live operation started on this machine exits `75`.
+  The lock is machine-local, so it does not cover a
   run from another control node.
 - **Sensitive output:** as for SSH diagnosis.
 - **Escalation:** a stack the skill refuses (foundational, OIDC-coupled, or
