@@ -148,8 +148,8 @@ Repo-managed native OIDC app definitions live with the Authentik stack:
 - Generated blueprint template: `stacks/auth/auth/appdata/authentik/blueprints/80-oidc-apps.yaml.j2`
 
 Set `group:` in the manifest to the app's domain bundle, or to `admins` for an
-intentionally admins-only application. The generated blueprint replaces
-`always-allow` with domain-group and `admins` bindings. An admins-only app
+intentionally admins-only application. An app without a group is refused. The
+generated blueprint admits the domain group and `admins`. An admins-only app
 therefore gets the same `admins` group at both orders; under
 `policy_engine_mode: any` that is one redundant but harmless binding.
 

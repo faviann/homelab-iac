@@ -36,6 +36,7 @@ def minimal_app(**overrides) -> dict:
         "client_secret_var": "auth_test_oidc_client_secret",
         "signing_certificate_var": "auth_test_oidc_signing_cert",
         "redirect_uris": ["https://test.example.com/callback"],
+        "group": "media",
     }
     base.update(overrides)
     return base
@@ -99,12 +100,12 @@ class OidcManifestValidationTests(unittest.TestCase):
             self.mod.validate_oidc_manifest([app])
         self.assertIn("slug", str(cm.exception))
 
-    def test_missing_required_field_client_secret_var_fails(self):
+    def test_app_without_a_group_fails(self):
         app = minimal_app()
-        del app["client_secret_var"]
+        del app["group"]
         with self.assertRaises(ValueError) as cm:
             self.mod.validate_oidc_manifest([app])
-        self.assertIn("client_secret_var", str(cm.exception))
+        self.assertIn("group", str(cm.exception))
 
     def test_unknown_grant_type_fails(self):
         apps = [minimal_app(grant_types=["magic_beans"])]
@@ -215,7 +216,7 @@ class RenderedOidcBlueprint:
         rows = []
         for binding in self.bindings(slug, "present"):
             attrs = binding["attrs"]
-            (kind,) = {"group", "policy", "user"} & attrs.keys()
+            (kind,) = {"group", "user"} & attrs.keys()
             _tag, (_model, (_field, name)) = attrs[kind]
             rows.append((attrs["order"], kind, name, attrs["enabled"], attrs["negate"]))
         return sorted(rows)
@@ -357,15 +358,6 @@ class OidcBlueprintGenerationTests(unittest.TestCase):
             [0, 3],
         )
 
-    def test_policy_app_is_admitted_only_by_its_policy(self):
-        blueprint = RenderedOidcBlueprint(self.mod, [minimal_app(policy="always-allow")])
-
-        self.assertEqual(blueprint.admission("test-app"), [(0, "policy", "always-allow", True, False)])
-        self.assertEqual(
-            [binding["identifiers"]["order"] for binding in blueprint.bindings("test-app", "absent")],
-            [3],
-        )
-
     def test_verify_agent_opt_in_admits_the_verify_agent_user(self):
         blueprint = RenderedOidcBlueprint(self.mod, [minimal_app(group="media", verify_agent=True)])
 
@@ -392,7 +384,7 @@ class OidcBlueprintGenerationTests(unittest.TestCase):
 
         for app in apps:
             with self.subTest(slug=app["slug"]):
-                expected = [(1, "group", app.get("group"), True, False), (2, "group", "admins", True, False)]
+                expected = [(1, "group", app["group"], True, False), (2, "group", "admins", True, False)]
                 if app.get("verify_agent"):
                     expected.append((3, "user", "verify-agent", True, False))
                 self.assertEqual(blueprint.admission(app["slug"]), expected)
