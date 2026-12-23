@@ -2,7 +2,8 @@
 
 Both locks are tied to an open descriptor that the playbook inherits, so each
 one ends when the last of this wrapper and its playbook exits, and nothing has
-to clean up after a crash.
+to clean up after a crash. The playbook inherits its caller's descriptors too:
+homelab-deploy holds the bootstrap node's deploy lock on one.
 
 - The machine-local lock is a flock on LOCK_FILE.
 - The fleet lock is a flock on the Proxmox host, held over SSH by a `cat` that
@@ -35,6 +36,7 @@ FLEET_LOCK_HOST = "proxmox.lan"
 FLEET_LOCK_FILE = "/run/homelab-lifecycle.lock"
 FLEET_HOLDER_FILE = "/run/homelab-lifecycle.holder"
 FLEET_LOCK_TIMEOUT_SECONDS = 30
+FLEET_RELEASE_TIMEOUT_SECONDS = 10
 
 # lock class: (local lock mode, also takes the fleet lock)
 LOCK_CLASSES = {
@@ -81,7 +83,7 @@ def lock_holders() -> list[str]:
 
 
 @contextlib.contextmanager
-def machine_lock(mode: int) -> Iterator[int]:
+def machine_lock(mode: int) -> Iterator[None]:
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     with LOCK_FILE.open("a") as lock:
         try:
@@ -92,7 +94,8 @@ def machine_lock(mode: int) -> Iterator[int]:
                 75,
                 f"Another machine-local live operation holds {LOCK_FILE}:\n" + "\n".join(holders),
             )
-        yield lock.fileno()
+        os.set_inheritable(lock.fileno(), True)
+        yield
 
 
 def await_fleet_lock(ssh: subprocess.Popen[bytes]) -> None:
@@ -124,7 +127,7 @@ def await_fleet_lock(ssh: subprocess.Popen[bytes]) -> None:
 
 
 @contextlib.contextmanager
-def fleet_lock() -> Iterator[int]:
+def fleet_lock() -> Iterator[None]:
     holder = f"{hostname()} pid {os.getpid()} since {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
     remote = (
         f"flock --nonblock --conflict-exit-code 75 {FLEET_LOCK_FILE}"
@@ -150,15 +153,15 @@ def fleet_lock() -> Iterator[int]:
     )
     try:
         await_fleet_lock(ssh)
-        yield ssh.stdin.fileno()
+        os.set_inheritable(ssh.stdin.fileno(), True)
+        yield
     finally:
         ssh.stdin.close()
-        # Waiting means the lock is free once this command returns. A dead
-        # connection never reports that, so it does not get to hang the command.
-        try:
-            ssh.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            ssh.kill()
+        # Waiting means the lock is free once this command returns. Past the
+        # timeout, either the connection is dead or a playbook that lost its uv
+        # still runs. That playbook needs the lock, so ssh is left alone.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            ssh.wait(timeout=FLEET_RELEASE_TIMEOUT_SECONDS)
 
 
 def playbook_environment(playbook: str) -> dict[str, str]:
@@ -186,25 +189,25 @@ def run_live_playbook(
     lock_mode, takes_fleet_lock = LOCK_CLASSES[lock_class]
     os.chdir(PROJECT_ROOT)
     try:
-        with contextlib.ExitStack() as locks:
-            held = [locks.enter_context(machine_lock(lock_mode))]
-            if takes_fleet_lock:
-                held.append(locks.enter_context(fleet_lock()))
+        with (
+            machine_lock(lock_mode),
+            fleet_lock() if takes_fleet_lock else contextlib.nullcontext(),
+        ):
+            # Ctrl-C reaches the children too. Without a handler, `call` would
+            # kill them a quarter of a second later, in the middle of cleanup.
+            signal.signal(signal.SIGINT, lambda *_: None)
             status = subprocess.call(
                 ["uv", "run", "--locked", "python", "-m", "scripts.live_dependencies",
                  "--playbook", playbook],
-                pass_fds=held,
+                close_fds=False,
             )
             if status:
-                return max(status, 1)
+                return status if status > 0 else 128 - status
             print(f"Running Ansible playbook through uv: {playbook}\n{'─' * 40}", flush=True)
-            # Ctrl-C reaches the playbook too. Without a handler, `call` would
-            # kill it a quarter of a second later, in the middle of its cleanup.
-            signal.signal(signal.SIGINT, lambda *_: None)
             failed = subprocess.call(
                 ["uv", "run", "--locked", "ansible-playbook", playbook, *arguments],
                 env=playbook_environment(playbook),
-                pass_fds=held,
+                close_fds=False,
             )
             return 1 if failed else 0
     except KeyboardInterrupt:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -32,6 +33,34 @@ def test_a_proxmox_that_never_answers_stops_the_run_and_the_connection(
         in capfd.readouterr().err
     )
     assert not Path(f"/proc/{pid_file.read_text().strip()}").exists()
+
+
+def test_the_fleet_lock_outlives_the_wrappers_hold_while_a_playbook_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wrapper stops waiting when uv dies, but an orphaned playbook still runs."""
+    lock = tmp_path / "fleet.lock"
+    ssh = tmp_path / "ssh"
+    # --close: the lock ends with this process, as a remote lock ends with its connection.
+    ssh.write_text(
+        f"#!/bin/bash\nexec flock --close {lock} sh -c 'echo acquired; exec cat >/dev/null'\n",
+        encoding="utf-8",
+    )
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(live_execution, "FLEET_RELEASE_TIMEOUT_SECONDS", 0.2)
+
+    def lock_is_free(wait: float) -> bool:
+        return subprocess.run(["flock", "--wait", str(wait), lock, "true"]).returncode == 0
+
+    with live_execution.fleet_lock():
+        playbook = subprocess.Popen(["sleep", "60"], close_fds=False)
+    try:
+        assert not lock_is_free(0.2)
+    finally:
+        playbook.kill()
+        playbook.wait()
+    assert lock_is_free(10)
 
 
 @pytest.mark.parametrize(

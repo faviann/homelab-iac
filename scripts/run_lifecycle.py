@@ -61,8 +61,8 @@ class Parser(argparse.ArgumentParser):
         refuse(2, f"{self.prog}: {message}\nTry './run.sh --help' for usage.")
 
 
-def nonempty(value: str) -> str:
-    if not value:
+def required_value(value: str) -> str:
+    if not value or value.startswith("-"):
         raise argparse.ArgumentTypeError("requires a value")
     return value
 
@@ -78,12 +78,12 @@ def command_parser() -> Parser:
         help="full lifecycle (default), provision only, or configure only",
     )
     parser.add_argument(
-        "--limit", type=nonempty, metavar="<targets>",
+        "--limit", type=required_value, metavar="<targets>",
         help="select hosts with Ansible limit grammar",
     )
     parser.add_argument("--check", action="store_true", help="run in check mode")
     parser.add_argument(
-        "--stack", type=nonempty, metavar="<name>", help="configure only the named stack"
+        "--stack", type=required_value, metavar="<name>", help="configure only the named stack"
     )
     parser.add_argument(
         "--include-controller", action="store_true",

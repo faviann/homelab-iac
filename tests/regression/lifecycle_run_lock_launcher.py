@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import chdir, contextmanager, suppress
 import fcntl
 import json
 import os
@@ -54,7 +54,22 @@ from pathlib import Path
 arguments = sys.argv[1:]
 with open(os.environ["LIFECYCLE_TEST_CAPTURE"] + ".uv-calls", "a", encoding="utf-8") as calls:
     calls.write(" ".join(arguments) + "\\n")
+
+def finish_cleanup(*_):
+    time.sleep(0.5)
+    print("cleaned up", flush=True)
+    raise SystemExit(130)
+
+def hold():
+    signal.signal(signal.SIGINT, finish_cleanup)
+    print("holding", flush=True)
+    while True:
+        signal.pause()
+
+mode = os.environ["LIFECYCLE_TEST_MODE"]
 if "ansible-playbook" not in arguments:
+    if mode == "hold-reconcile":
+        hold()
     raise SystemExit(0)
 
 capture = Path(os.environ["LIFECYCLE_TEST_CAPTURE"])
@@ -64,17 +79,8 @@ capture.write_text(json.dumps({
     "pid": os.getpid(),
 }), encoding="utf-8")
 
-def finish_cleanup(*_):
-    time.sleep(0.5)
-    print("cleaned up", flush=True)
-    raise SystemExit(130)
-
-mode = os.environ["LIFECYCLE_TEST_MODE"]
 if mode == "hold":
-    signal.signal(signal.SIGINT, finish_cleanup)
-    print("holding", flush=True)
-    while True:
-        signal.pause()
+    hold()
 if mode == "fail":
     raise SystemExit(42)
 """,
@@ -125,15 +131,18 @@ def fleet_lock(env: dict[str, str]) -> Path:
 
 
 @contextmanager
-def holding_run(env: dict[str, str], *arguments: str) -> Iterator[tuple[subprocess.Popen[str], int]]:
-    """A wrapper whose playbook holds its locks, and that playbook's pid."""
+def holding_run(
+    env: dict[str, str], *arguments: str, mode: str = "hold", pass_fds: tuple[int, ...] = ()
+) -> Iterator[subprocess.Popen[str]]:
+    """A wrapper whose child holds its locks until it is signalled."""
     wrapper = subprocess.Popen(
         [str(RUNNER), *arguments],
         cwd=REPO_ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        env={**env, "LIFECYCLE_TEST_MODE": "hold"},
+        env={**env, "LIFECYCLE_TEST_MODE": mode},
+        pass_fds=pass_fds,
         start_new_session=True,
     )
     try:
@@ -141,12 +150,16 @@ def holding_run(env: dict[str, str], *arguments: str) -> Iterator[tuple[subproce
             if line == "holding\n":
                 break
         else:
-            raise AssertionError("the wrapper never launched its playbook")
-        yield wrapper, json.loads(Path(env["LIFECYCLE_TEST_CAPTURE"]).read_text())["pid"]
+            raise AssertionError(f"the wrapper never reached {mode}")
+        yield wrapper
     finally:
         with suppress(ProcessLookupError):
             os.killpg(wrapper.pid, signal.SIGKILL)
         wrapper.communicate()
+
+
+def playbook_pid(env: dict[str, str]) -> int:
+    return json.loads(Path(env["LIFECYCLE_TEST_CAPTURE"]).read_text(encoding="utf-8"))["pid"]
 
 
 def fleet_holder(env: dict[str, str]) -> str:
@@ -325,9 +338,11 @@ def assert_lock_class_follows_operation_class() -> None:
             local_lock(env).parent.mkdir(parents=True)
             with local_lock(env).open("w", encoding="utf-8") as lock_file:
                 fcntl.flock(lock_file, held_class | fcntl.LOCK_NB)
-                proc = run_wrapper(env, *arguments)
+                # Away from the contender's directory, so that it cannot hide behind this holder.
+                with chdir(temp_root):
+                    proc = run_wrapper(env, *arguments)
             refused = expected_returncode == 75
-            named = f"pid={os.getpid()} worktree={os.getcwd()}" in proc.stderr
+            named = proc.stderr.endswith(f".lock:\npid={os.getpid()} worktree={temp_root}\n")
             if (
                 proc.returncode != expected_returncode
                 or named != refused
@@ -359,12 +374,12 @@ def assert_contention_names_the_remaining_shared_holder() -> None:
     with tempfile.TemporaryDirectory(prefix="lifecycle-wrapper-shared-holders-") as temp_dir:
         temp_root = Path(temp_dir)
         env = wrapper_environment(temp_root)
-        with holding_run(env, "--check") as (wrapper, playbook_pid):
+        with holding_run(env, "--check") as wrapper:
             other_env = {**env, "LIFECYCLE_TEST_CAPTURE": str(temp_root / "other.json")}
             overlapping = run_wrapper(other_env, "--check")
             contender = run_wrapper(other_env)
             named = {
-                f"pid={pid} worktree={REPO_ROOT}\n" for pid in (wrapper.pid, playbook_pid)
+                f"pid={pid} worktree={REPO_ROOT}\n" for pid in (wrapper.pid, playbook_pid(env))
             }
             if (
                 overlapping.returncode != 0
@@ -378,34 +393,41 @@ def assert_contention_names_the_remaining_shared_holder() -> None:
                 )
 
 
-def assert_interrupt_lets_the_playbook_finish_then_releases_the_locks() -> None:
-    with tempfile.TemporaryDirectory(prefix="lifecycle-wrapper-interrupt-") as temp_dir:
-        env = wrapper_environment(Path(temp_dir))
-        with holding_run(env) as (wrapper, _):
-            os.killpg(wrapper.pid, signal.SIGINT)
-            output, _ = wrapper.communicate(timeout=10)
-            if (
-                wrapper.returncode != 1
-                or "cleaned up" not in output
-                or not lock_is_free(local_lock(env))
-                or not lock_is_free(fleet_lock(env))
-            ):
-                raise AssertionError(
-                    "an interrupt cut the playbook's cleanup short or left a lock held: "
-                    f"{wrapper.returncode}\n{output}"
-                )
+def assert_interrupt_lets_the_child_finish_then_releases_the_locks() -> None:
+    for mode, expected_status in (("hold-reconcile", 130), ("hold", 1)):
+        with tempfile.TemporaryDirectory(prefix="lifecycle-wrapper-interrupt-") as temp_dir:
+            env = wrapper_environment(Path(temp_dir))
+            with holding_run(env, mode=mode) as wrapper:
+                os.killpg(wrapper.pid, signal.SIGINT)
+                output, _ = wrapper.communicate(timeout=10)
+                if (
+                    wrapper.returncode != expected_status
+                    or "cleaned up" not in output
+                    or not lock_is_free(local_lock(env))
+                    or not lock_is_free(fleet_lock(env))
+                ):
+                    raise AssertionError(
+                        f"an interrupt during {mode} cut the cleanup short or left a lock held: "
+                        f"{wrapper.returncode}\n{output}"
+                    )
 
 
 def assert_wrapper_crash_keeps_child_locks() -> None:
     with tempfile.TemporaryDirectory(prefix="lifecycle-wrapper-crash-") as temp_dir:
         env = wrapper_environment(Path(temp_dir))
-        with holding_run(env) as (wrapper, playbook_pid):
+        # As homelab-deploy does, the caller leaves its own lock open for the run.
+        deploy_lock = Path(temp_dir) / "deploy.lock"
+        deploy = deploy_lock.open("a")
+        fcntl.flock(deploy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with holding_run(env, pass_fds=(deploy.fileno(),)) as wrapper:
+            deploy.close()
+            child_pid = playbook_pid(env)
             wrapper.kill()
             wrapper.wait(timeout=10)
             contender = run_wrapper(env)
             if (
                 contender.returncode != 75
-                or f"pid={playbook_pid} worktree={REPO_ROOT}" not in contender.stderr
+                or f"pid={child_pid} worktree={REPO_ROOT}" not in contender.stderr
             ):
                 raise AssertionError(
                     "the running playbook did not keep the local lock and get named:\n"
@@ -413,10 +435,12 @@ def assert_wrapper_crash_keeps_child_locks() -> None:
                 )
             if lock_is_free(fleet_lock(env)):
                 raise AssertionError("the fleet lock was released under a running playbook")
+            if lock_is_free(deploy_lock):
+                raise AssertionError("the caller's deploy lock was released under a running playbook")
             holder = fleet_holder(env)
             if not holder.startswith(f"{CONTROL_NODE} pid {wrapper.pid} since "):
                 raise AssertionError(f"fleet holder does not name the killed wrapper: {holder!r}")
-            os.kill(playbook_pid, signal.SIGKILL)
+            os.kill(child_pid, signal.SIGKILL)
             if not lock_is_free(local_lock(env), wait=10) or not lock_is_free(
                 fleet_lock(env), wait=10
             ):
@@ -460,7 +484,7 @@ def main() -> int:
         assert_lock_class_follows_operation_class()
         assert_playbook_failure_is_normalized_and_releases_the_locks()
         assert_contention_names_the_remaining_shared_holder()
-        assert_interrupt_lets_the_playbook_finish_then_releases_the_locks()
+        assert_interrupt_lets_the_child_finish_then_releases_the_locks()
         assert_wrapper_crash_keeps_child_locks()
         assert_direct_lifecycle_run_is_rejected()
     except (AssertionError, subprocess.TimeoutExpired) as error:
