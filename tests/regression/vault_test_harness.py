@@ -1,21 +1,31 @@
-"""Runs the real ``vault.sh`` against a throwaway repository, home, and passphrase."""
+"""Runs ``vault.sh``, or its operations in process, against a throwaway repository and home."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import signal
 import subprocess
+import sys
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 import pexpect
+import pytest
 import yaml
 from ansible.errors import AnsibleError
 from ansible.parsing.vault import VaultLib, VaultSecret
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import vault_command  # noqa: E402
+import vault_operations  # noqa: E402
+
 FAKES = Path(__file__).parent / "fixtures/vault"
 HEADER = b"$ANSIBLE_VAULT;1.1;AES256\n"
 BITWARDEN_ITEM = {
@@ -87,7 +97,9 @@ class VaultRepo:
     behind, so no test has to repeat that.
     """
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, capfd: pytest.CaptureFixture[str]) -> None:
+        self.directory = directory.resolve()
+        self.capfd = capfd
         self.root = directory / "repo"
         self.home = directory / "home"
         self.state = directory / "state"
@@ -159,9 +171,36 @@ class VaultRepo:
             return []
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
-    def run(
+    def run(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        """Call the operations in this process, which skips the launcher's start-up."""
+        with (
+            self._checked() as output,
+            mock.patch.dict(os.environ, self.env, clear=True),
+            pytest.MonkeyPatch.context() as patch,
+        ):
+            patch.chdir(cwd or self.root)
+            # pytest keeps its own handlers. The interrupt tests run the real command.
+            patch.setattr(signal, "signal", lambda *_: None)
+            patch.setattr(vault_command, "ROOT", self.root)
+            patch.setattr(vault_operations, "VAULT", self.vault)
+            patch.setattr(vault_operations, "PASS_FILE", self.passphrase_file)
+            # Unpatched, these are the operator's own vault and passphrase.
+            for path in (vault_command.ROOT, vault_operations.VAULT, vault_operations.PASS_FILE):
+                assert path.resolve().is_relative_to(self.directory), f"refusing to use {path}"
+            signal.alarm(TIMEOUT)
+            try:
+                returncode = vault_operations.main(args)
+            except SystemExit as stop:
+                returncode = stop.code
+            finally:
+                signal.alarm(0)
+            output.extend(self.capfd.readouterr())
+        return subprocess.CompletedProcess(args, returncode, *output)
+
+    def run_command(
         self, *args: str, cwd: Path | None = None, input: str = ""
     ) -> subprocess.CompletedProcess[str]:
+        """Run the real ``vault.sh``."""
         with self._checked() as output:
             result = subprocess.run(
                 [str(self.root / "vault.sh"), *args],

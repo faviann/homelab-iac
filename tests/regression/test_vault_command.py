@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The contract of ``./vault.sh``, seen from outside.
 
-Each test runs the real command with real encryption in a throwaway repository.
+Each test uses real encryption in a throwaway repository. ``run_command`` and
+``run_tty`` run the real command. ``run`` calls the operations in process, for cases
+that do not depend on the launcher, the environment, signals, or a terminal.
 Only programs from outside the repository are faked: Bitwarden, chezmoi, and the
 editor. ``VaultRepo`` checks after every run that no secret was disclosed or left
 behind, so the tests do not repeat it.
@@ -67,8 +69,8 @@ def plaintext(repo: VaultRepo) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Iterator[VaultRepo]:
-    repo = VaultRepo(tmp_path)
+def repo(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> Iterator[VaultRepo]:
+    repo = VaultRepo(tmp_path, capfd)
     repo.write(plaintext(repo))
     yield repo
     repo.vault.parent.chmod(0o755)
@@ -99,7 +101,7 @@ def make_unpublishable(repo: VaultRepo) -> None:
 
 
 def test_help_advertises_every_operation(repo: VaultRepo) -> None:
-    result = repo.run("--help")
+    result = repo.run_command("--help")
 
     assert result.returncode == 0
     assert {
@@ -146,7 +148,7 @@ def test_invalid_grammar_exits_2_and_changes_nothing(
     source_file(repo, repo.root / "source", b"value\n")
     before = repo.vault.read_bytes()
 
-    result = repo.run(*arguments, input=repo.secret)
+    result = repo.run_command(*arguments, input=repo.secret)
 
     assert result.returncode == 2
     assert repo.vault.read_bytes() == before
@@ -156,7 +158,7 @@ def test_invalid_grammar_exits_2_and_changes_nothing(
 def test_interactive_operations_need_a_terminal(repo: VaultRepo, operation: str) -> None:
     before = repo.vault.read_bytes()
 
-    result = repo.run(operation)
+    result = repo.run_command(operation)
 
     assert result.returncode == 1
     assert_fail_line(result.stderr, operation)
@@ -235,15 +237,12 @@ NOT_A_MAPPING = CHECKS[6:]
     ],
 )
 def test_check_names_exactly_what_is_wrong(
-    repo: VaultRepo, tmp_path: Path, arrange: Arrange, failing: list[str]
+    repo: VaultRepo, arrange: Arrange, failing: list[str]
 ) -> None:
     arrange(repo)
     before = repo.vault.read_bytes() if repo.vault.exists() else None
 
-    # From an unrelated directory: the command finds its own repository and
-    # leaves the caller's Ansible configuration alone.
-    (tmp_path / "ansible.cfg").write_text("not a configuration\n")
-    result = repo.run("check", cwd=tmp_path)
+    result = repo.run("check")
 
     assert result.stdout.splitlines() == [
         f"{name}: {'FAIL' if name in failing else 'PASS'}" for name in CHECKS
@@ -277,7 +276,7 @@ def test_configure_replaces_only_the_credentials(repo: VaultRepo) -> None:
     assert [repo.mapping()[key] for key in CREDENTIAL_KEYS] == list(values)
     assert repo.read().startswith(HEAD)
     assert repo.read().endswith(tail(repo))
-    assert repo.run("check").returncode == 0
+    assert repo.run_command("check").returncode == 0
 
 
 def test_configure_creates_a_missing_vault_with_only_the_credentials(
@@ -467,7 +466,7 @@ def test_set_creates_a_key_and_touches_nothing_else(
     before = repo.vault.read_bytes()
     os.link(repo.vault, tmp_path / "old-vault")
 
-    result = repo.run(*SET, "--create", cwd=caller)
+    result = repo.run_command(*SET, "--create", cwd=caller)
 
     assert (result.returncode, result.stdout) == (0, "set vault_new: PASS\n"), result.stderr
     assert repo.mapping()["vault_new"].encode() == source.read_bytes()
@@ -785,7 +784,7 @@ def test_merge_resolves_a_conflict_git_itself_made(repo: VaultRepo) -> None:
     commit(repo, shared + "from_main: m\n")
     assert repo.git("merge", "-q", "feature").returncode != 0
 
-    result = repo.run("merge")
+    result = repo.run_command("merge")
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["added: from_feature", "merge: PASS"]
@@ -988,7 +987,7 @@ def test_rotate_writes_the_live_file_itself_when_chezmoi_did_not(
 # --- where the passphrase comes from -----------------------------------------------
 
 
-def test_inherited_vault_secret_sources_steer_neither_reads_nor_changes(
+def test_inherited_ansible_configuration_steers_neither_reads_nor_changes(
     repo: VaultRepo, tmp_path: Path
 ) -> None:
     source = source_file(repo, tmp_path / "source")
@@ -999,9 +998,10 @@ def test_inherited_vault_secret_sources_steer_neither_reads_nor_changes(
     script.chmod(0o700)
     repo.env["ANSIBLE_VAULT_PASSWORD_FILE"] = str(decoy)
     repo.env["ANSIBLE_VAULT_IDENTITY_LIST"] = f"decoy@{decoy},script@{script}"
+    (tmp_path / "ansible.cfg").write_text("not a configuration\n")
 
-    check = repo.run("check")
-    transfer = repo.run("set", "vault_new", "--from-file", str(source), "--create")
+    check = repo.run_command("check", cwd=tmp_path)
+    transfer = repo.run_command("set", "vault_new", "--from-file", str(source), "--create")
 
     assert check.returncode == 0, check.stdout
     assert transfer.returncode == 0, transfer.stderr
@@ -1018,8 +1018,8 @@ def test_inherited_vault_secret_sources_cannot_rescue_a_wrong_live_passphrase(
     repo.env["ANSIBLE_VAULT_PASSWORD_FILE"] = str(correct)
     repo.env["ANSIBLE_VAULT_IDENTITY_LIST"] = f"correct@{correct}"
 
-    check = repo.run("check")
-    rehearsal = repo.run("rotate", "--dry-run")
+    check = repo.run_command("check")
+    rehearsal = repo.run_command("rotate", "--dry-run")
 
     assert "decryptability: FAIL" in check.stdout.splitlines()
     assert rehearsal.returncode == 1
