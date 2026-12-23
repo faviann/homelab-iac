@@ -254,7 +254,9 @@ def main() -> int:
     }
     environment.pop("PYTEST_ADDOPTS", None)
     with tempfile.TemporaryDirectory(prefix="homelab-validate-") as scratch:
-        return run(plan(options), environment, Path(scratch))
+        status = run(plan(options), environment, Path(scratch))
+    # pytest exits 2 instead of 1 when --exitfirst stops its workers.
+    return 1 if status and options.operation == "lifecycle" else status
 
 
 if __name__ == "__main__":

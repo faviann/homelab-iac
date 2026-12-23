@@ -8,7 +8,9 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 
@@ -19,6 +21,9 @@ LAUNCHER_TESTS = "tests/regression/test_lifecycle_launchers.py"
 DECISION = "lxc_lifecycle_decision_launcher.py"
 BARRIER = "lxc_lifecycle_planning_barrier_launcher.py"
 RUN_LOCK = "lifecycle_run_lock_launcher.py"
+
+# Seconds before a stuck run fails its test. A healthy one takes under one.
+DEADLINE = 20
 
 # Records the call, then runs the shell snippet the test chose for this step.
 FAKE_UV = f"""#!{sys.executable}
@@ -67,9 +72,10 @@ class Validate:
             "PYTEST_ADDOPTS": "--operator-option",
         }
 
-    def start(self, *arguments: str, **steps: str) -> subprocess.Popen[str]:
+    @contextmanager
+    def start(self, *arguments: str, **steps: str) -> Iterator[subprocess.Popen[str]]:
         snippets = {f"FAKE_{step.upper()}": snippet for step, snippet in steps.items()}
-        return subprocess.Popen(
+        with subprocess.Popen(
             [str(REPO_ROOT / "validate.sh"), *arguments],
             cwd=self.state,
             env={**self.env, **snippets},
@@ -78,15 +84,15 @@ class Validate:
             text=True,
             # What a job started in the background inherits.
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN),
-        )
+        ) as process:
+            try:
+                yield process
+            finally:
+                process.kill()
 
     def run(self, *arguments: str, **steps: str) -> subprocess.CompletedProcess[str]:
         with self.start(*arguments, **steps) as process:
-            try:
-                stdout, stderr = process.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                raise
+            stdout, stderr = process.communicate(timeout=DEADLINE)
         return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
     @property
@@ -105,7 +111,7 @@ def validate(tmp_path: Path) -> Validate:
 
 
 def wait_for(*paths: Path) -> None:
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + DEADLINE
     while not all(path.exists() for path in paths):
         assert time.monotonic() < deadline, f"never appeared: {paths}"
         time.sleep(0.02)
@@ -216,11 +222,9 @@ def test_an_interrupted_run_leaves_no_process_behind(
 ) -> None:
     steps = ("serial",) if operation else ("lint", "parallel")
     with validate.start(*operation, **{step: STUBBORN.format(step) for step in steps}) as process:
-        try:
-            wait_for(*(validate.state / step for step in steps))
-        finally:
-            process.send_signal(number)
-        assert process.wait(timeout=60) == 128 + number
+        wait_for(*(validate.state / step for step in steps))
+        process.send_signal(number)
+        assert process.wait(timeout=DEADLINE) == 128 + number
 
     assert_gone(validate, *steps)
     assert not list(validate.state.glob("homelab-validate-*"))
@@ -229,7 +233,7 @@ def test_an_interrupted_run_leaves_no_process_behind(
 def assert_gone(validate: Validate, *steps: str) -> None:
     pids = [int((validate.state / f"{step}{part}").read_text()) for step in steps for part in ("", "-leader")]
     # A killed orphan stays visible until init reaps it.
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + DEADLINE
     while any(map(alive, pids)) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not [pid for pid in pids if alive(pid)]
@@ -323,9 +327,16 @@ def test_lifecycle_selects_launchers(
     assert collected.returncode == 0, collected.stdout + collected.stderr
 
 
-def test_fail_fast_stops_after_the_first_failure(validate: Validate) -> None:
-    result = validate.run("lifecycle", "--full", "--fail-fast", serial="exit 1")
+@pytest.mark.parametrize(
+    ("failing", "status", "steps"),
+    [("serial", 1, ["serial"]), ("parallel", 2, ["serial", "parallel"])],
+)
+def test_fail_fast_stops_after_the_first_failure(
+    validate: Validate, failing: str, status: int, steps: list[str]
+) -> None:
+    # pytest itself exits 2 when --exitfirst stops its parallel workers.
+    result = validate.run("lifecycle", "--full", "--fail-fast", **{failing: f"exit {status}"})
 
     assert result.returncode == 1
-    assert validate.steps == ["serial"]
-    assert "--exitfirst" in validate.calls[0]["argv"]
+    assert validate.steps == steps
+    assert all("--exitfirst" in call["argv"] for call in validate.calls)
