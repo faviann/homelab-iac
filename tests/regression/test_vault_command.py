@@ -413,12 +413,23 @@ def test_an_interrupted_edit_keeps_the_original_bytes(
 ) -> None:
     before = repo.vault.read_bytes()
     repo.env["VAULT_TEST_EDITOR_SIGNALS"] = str(int(number))
+    repo.signal_while_exiting(number)
 
     returncode, output = repo.run_tty([], "edit")
 
     assert returncode == 1, output
     assert len(repo.events()) == 1
     assert repo.vault.read_bytes() == before
+
+
+def test_a_signal_after_the_change_is_published_does_not_report_failure(
+    repo: VaultRepo,
+) -> None:
+    repo.signal_while_exiting(signal.SIGTERM)
+
+    result = repo.run_command("unset", "single_quoted")
+
+    assert (result.returncode, result.stdout) == (0, "unset single_quoted: PASS\n"), result.stderr
 
 
 def test_an_interrupted_configure_keeps_the_original_bytes(repo: VaultRepo) -> None:

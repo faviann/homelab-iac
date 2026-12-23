@@ -30,7 +30,7 @@ def vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setattr(vault_operations, "VAULT", path)
     monkeypatch.setattr(vault_operations, "interrupts", vault_operations.Interrupts())
     encrypt_into(path, "---\nkept: 1\ndoomed: 2\n")
-    handled = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+    handled = vault_operations.HANDLED_SIGNALS
     handlers = [signal.getsignal(number) for number in handled]
     yield path
     for number, handler in zip(handled, handlers, strict=True):

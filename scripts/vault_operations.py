@@ -62,6 +62,9 @@ def say(line: str, stream: int = 1) -> None:
         os.write(stream, f"{line}\n".encode())
 
 
+HANDLED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+
+
 class Interrupts:
     """HUP, INT and TERM end a prompt at once. Elsewhere they wait for the next check(), so
     they never cut a cleanup short. The last check() is the commit point: after it, a signal
@@ -110,7 +113,7 @@ def ask(question: str, hidden: bool = False) -> str:
 @contextmanager
 def changing_vault() -> Iterator[None]:
     """Held from before the vault is read until it is published, so no edit is lost."""
-    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    for number in HANDLED_SIGNALS:
         signal.signal(number, interrupts.receive)
     directory = os.open(VAULT.parent, os.O_RDONLY)
     try:
@@ -120,6 +123,10 @@ def changing_vault() -> Iterator[None]:
             raise Failure("another vault command is changing this vault") from None
         yield
     finally:
+        # The outcome is settled. Python restores the default actions while it exits, and a late
+        # signal, such as the copy uv passes on, would then replace the exit status.
+        for number in HANDLED_SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
         os.close(directory)
 
 
