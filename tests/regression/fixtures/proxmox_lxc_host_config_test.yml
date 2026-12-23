@@ -6,36 +6,32 @@
   vars:
     proxmox_host_config_delegate: localhost
     proxmox_lxc_host_config_become: false
-    proxmox_lxc_host_config_path_root: "{{ temp_root }}/etc/pve/lxc"
-    # Guest-command readiness is bounded, not slept through. The controlled pct
-    # adapter answers instantly, so these bounds only cap the failure scenarios.
+    proxmox_lxc_host_config_path_root: "{{ temp_root }}"
     proxmox_lxc_host_config_restart_ready_timeout: 20
-    proxmox_lxc_host_config_restart_ready_delay: 1
+    proxmox_lxc_host_config_restart_ready_delay: 0
     proxmox_lxc_host_config_restart_ready_command_timeout: 5
-    proxmox_lxc_contract:
-      host_config:
-        vmid: 4201
-        hostname: contract-host
-        host_directories:
-          - path: "{{ temp_root }}/srv/media"
-            mode: "0750"
-        bind_mounts:
-          mp0: "{{ temp_root }}/srv/media,mp=/media,ro=1,backup=0"
-        idmap:
-          - u 0 100000 65536
-          - g 0 100000 65536
-        features:
-          - nesting=1
-          - keyctl=1
-        configure_nvidia_runtime: true
-        wireguard_kernel_module_access: true
-        lxc_custom_sysctls:
-          - key: net.ipv4.ip_forward
-            value: 1
-          - key: net.ipv6.conf.all.forwarding
-            value: 1
-        lxc_disable_apparmor: true
-        rootfs_size_gb: 16
+    host_config:
+      hostname: contract-host
+      host_directories:
+        - path: "{{ temp_root }}/srv/media"
+          mode: "0750"
+      bind_mounts:
+        mp0: /srv/media,mp=/media,ro=1,backup=0
+      idmap:
+        - u 0 100000 65536
+        - g 0 100000 65536
+      features:
+        - nesting=1
+        - keyctl=1
+      configure_nvidia_runtime: true
+      wireguard_kernel_module_access: true
+      lxc_custom_sysctls:
+        - key: net.ipv4.ip_forward
+          value: 1
+        - key: net.ipv6.conf.all.forwarding
+          value: 1
+      lxc_disable_apparmor: true
+      rootfs_size_gb: 16
     # Conflicting legacy values prove the compiled contract is authoritative.
     wireguard_kernel_module_access: false
     lxc_custom_sysctls:
@@ -43,336 +39,116 @@
         value: 0
     lxc_disable_apparmor: false
     configure_nvidia_runtime: false
+    changed_categories: >-
+      {{ proxmox_lxc_host_config_result.components | dict2items
+         | selectattr('value.changed') | map(attribute='key') | sort }}
   tasks:
-    - name: Create temp Proxmox config root
-      ansible.builtin.file:
-        path: "{{ proxmox_lxc_host_config_path_root }}"
-        state: directory
-        mode: "0755"
-
-    - name: Seed container config file with managed divergence
-      ansible.builtin.copy:
-        dest: "{{ proxmox_lxc_host_config_path_root }}/4201.conf"
-        mode: "0644"
-        content: |
-          arch: amd64
-          hostname: contract-host
-          memory: 2048
-          unprivileged: 1
-          lxc.idmap: u 0 200000 65536
-          lxc.idmap: g 0 100000 65536
-          lxc.idmap: u 0 100000 65536
-          rootfs: local-lvm:vm-4201-disk-0,size=16G
-          mp0: {{ temp_root }}/srv/old-media,mp=/media
-          mp1: {{ temp_root }}/srv/legacy,mp=/legacy
-          lxc.mount.entry: /dev/net/tun dev/net/tun none create=file,bind,optional
-          lxc.mount.entry: /dev/net/tun dev/net/tun none bind
-          lxc.sysctl.net.ipv4.ip_forward = 0
-          lxc.sysctl.net.ipv4.conf.all.forwarding = 1
-          lxc.apparmor.profile: generated
-          lxc.environment: NVIDIA_VISIBLE_DEVICES=none
-          lxc.environment: NVIDIA_DRIVER_CAPABILITIES=utility
-          lxc.environment: NVIDIA_REQUIRE_CUDA=cuda>=12.0
-
-    - name: Place mock pct script on PATH
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct"
-        mode: "0755"
-        content: |
-          #!/bin/sh
-          echo "$*" >> "{{ temp_root }}/pct-calls.log"
-          case "$1" in
-            config)
-              FEATURES_FILE="{{ temp_root }}/pct-features.txt"
-              CURRENT_FEATURES="fuse=1,nesting=1"
-              if [ -f "$FEATURES_FILE" ]; then
-                CURRENT_FEATURES=$(cat "$FEATURES_FILE")
-              fi
-              ROOTFS_SIZE=8G
-              if [ -f "{{ temp_root }}/pct-rootfs-size.txt" ]; then
-                ROOTFS_SIZE=$(cat "{{ temp_root }}/pct-rootfs-size.txt")
-              fi
-              cat <<EOF
-          arch: amd64
-          features: ${CURRENT_FEATURES}
-          rootfs: local-lvm:vm-4201-disk-0,size=${ROOTFS_SIZE}
-          EOF
-              ;;
-            resize)
-              printf '%s\n' "$4" > "{{ temp_root }}/pct-rootfs-size.txt"
-              ;;
-            status)
-              echo "status: running"
-              ;;
-            set)
-              if [ "$3" = "--delete" ] && [ "$4" = "features" ]; then
-                : > "{{ temp_root }}/pct-features.txt"
-              elif [ "$3" = "--features" ]; then
-                printf '%s\n' "$4" > "{{ temp_root }}/pct-features.txt"
-              fi
-              ;;
-            reboot)
-              ;;
-            exec)
-              # Controlled guest-command readiness: immediate success, unless the
-              # delayed marker asks for success only on the third attempt.
-              if [ -f "{{ temp_root }}/pct-exec-delayed" ]; then
-                COUNT=0
-                if [ -f "{{ temp_root }}/pct-exec-attempts.txt" ]; then
-                  COUNT=$(cat "{{ temp_root }}/pct-exec-attempts.txt")
-                fi
-                COUNT=$((COUNT + 1))
-                printf '%s\n' "$COUNT" > "{{ temp_root }}/pct-exec-attempts.txt"
-                if [ "$COUNT" -lt 3 ]; then
-                  echo "container is not ready for guest commands" >&2
-                  exit 255
-                fi
-              fi
-              ;;
-            *)
-              echo "unexpected pct args: $*" >&2
-              exit 1
-              ;;
-          esac
-          exit 0
-
-    - name: Apply initial authoritative host configuration
-      environment:
-        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
+    # The guest hangs after its restart, so this run ends at the readiness
+    # deadline. The three bounds differ, so a swapped pair fails.
+    - name: Reconcile a diverged container whose restarted guest never answers
       block:
         # The role's nested concern path is intentional and part of this production-hierarchy fixture.
-        - name: Include host configuration role for initial reconciliation  # noqa: role-name[path]
+        - name: Include host configuration role for the diverged container  # noqa: role-name[path]
           ansible.builtin.include_role:
             name: infrastructure/proxmox_lxc_host_config
+          vars:
+            proxmox_lxc_contract:
+              host_config: "{{ host_config | combine({'vmid': 4201}) }}"
+            proxmox_lxc_host_config_restart_ready_timeout: 2
+            proxmox_lxc_host_config_restart_ready_command_timeout: 1
+      rescue:
+        - name: Record the readiness failure
+          ansible.builtin.set_fact:
+            readiness_failure: "{{ ansible_failed_result.msg }}"
 
-    - name: Read initially reconciled container config file
-      ansible.builtin.slurp:
-        src: "{{ proxmox_lxc_host_config_path_root }}/4201.conf"
-      register: _host_config_file_initial
-
-    - name: Read initial mock pct call log
-      ansible.builtin.slurp:
-        src: "{{ temp_root }}/pct-calls.log"
-      register: _pct_calls_initial
-
-    - name: Assert initial reconciliation replaces every managed desired set
+    - name: Assert the role replaced every managed set and reported the unready guest
       ansible.builtin.assert:
         that:
-          - "'memory: 2048' in (_host_config_file_initial.content | b64decode)"
-          - "'lxc.idmap: u 0 100000 65536' in (_host_config_file_initial.content | b64decode)"
-          - "'lxc.idmap: g 0 100000 65536' in (_host_config_file_initial.content | b64decode)"
-          - "'lxc.idmap: u 0 200000 65536' not in (_host_config_file_initial.content | b64decode)"
-          - "'mp0: ' ~ temp_root ~ '/srv/media,mp=/media,ro=1,backup=0' in (_host_config_file_initial.content | b64decode)"
-          - "'mp1:' not in (_host_config_file_initial.content | b64decode)"
-          - "'optional' not in (_host_config_file_initial.content | b64decode)"
-          - "((_host_config_file_initial.content | b64decode).split('lxc.mount.entry: /dev/net/tun') | length) == 2"
-          - "'lxc.sysctl.net.ipv4.ip_forward = 1' in (_host_config_file_initial.content | b64decode)"
-          - "'lxc.sysctl.net.ipv6.conf.all.forwarding = 1' in (_host_config_file_initial.content | b64decode)"
-          - "'lxc.sysctl.net.ipv4.conf.all.forwarding' not in (_host_config_file_initial.content | b64decode)"
-          - "'lxc.apparmor.profile: unconfined' in (_host_config_file_initial.content | b64decode)"
-          - "'lxc.apparmor.profile: generated' not in (_host_config_file_initial.content | b64decode)"
-          - "'NVIDIA_VISIBLE_DEVICES=all' in (_host_config_file_initial.content | b64decode)"
-          - "'NVIDIA_REQUIRE_CUDA' not in (_host_config_file_initial.content | b64decode)"
-          - proxmox_lxc_host_config_result.overall_changed
-          - proxmox_lxc_host_config_result.restart_applied
-          - not proxmox_lxc_host_config_result.restart_required
-          - proxmox_lxc_host_config_result.components.idmap.changed
-          - proxmox_lxc_host_config_result.components.bind_mounts.changed
-          - proxmox_lxc_host_config_result.components.nvidia.changed
-          - proxmox_lxc_host_config_result.components.wireguard.changed
-          - proxmox_lxc_host_config_result.components.sysctls.changed
-          - proxmox_lxc_host_config_result.components.features.changed
-          - proxmox_lxc_host_config_result.components.rootfs.changed
-          - not proxmox_lxc_host_config_result.components.rootfs.restart_required
-          - "'set 4201 --features keyctl=1,nesting=1' in (_pct_calls_initial.content | b64decode)"
-          - "'resize 4201 rootfs 16G' in (_pct_calls_initial.content | b64decode)"
-          - "'status 4201' in (_pct_calls_initial.content | b64decode)"
-          - "'reboot 4201' in (_pct_calls_initial.content | b64decode)"
-          # Immediate guest-command readiness: one probe, no retry, no fixed pause.
-          - "'exec 4201 -- sh -c true' in (_pct_calls_initial.content | b64decode)"
-          - "((_pct_calls_initial.content | b64decode).split('exec 4201') | length) == 2"
-        fail_msg: "Initial host reconciliation did not converge authoritative managed sets"
-
-    - name: Externally reorder equivalent managed configuration
-      ansible.builtin.copy:
-        dest: "{{ proxmox_lxc_host_config_path_root }}/4201.conf"
-        mode: "0644"
-        content: |
-          lxc.hook.mount: /usr/share/lxc/hooks/nvidia
-          lxc.environment: NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
-          memory: 2048
-          lxc.sysctl.net.ipv6.conf.all.forwarding = 1
-          lxc.mount.entry: /dev/net/tun dev/net/tun none create=file,bind
-          mp0: {{ temp_root }}/srv/media,backup=0,ro=1,mp=/media
-          rootfs: local-lvm:vm-4201-disk-0,size=16G
-          lxc.idmap: u 0 100000 65536
-          lxc.apparmor.profile: unconfined
-          hostname: contract-host
-          lxc.environment: NVIDIA_VISIBLE_DEVICES=all
-          arch: amd64
-          lxc.idmap: g 0 100000 65536
-          lxc.hook.pre-start: sh -c '[ ! -f /dev/nvidia0 ] && /usr/bin/nvidia-modprobe -c0 -u'
-          unprivileged: 1
-          lxc.sysctl.net.ipv4.ip_forward = 1
-
-    # The role's own output holds the same lines, so a quiet run on this file
-    # also proves that a plain rerun is quiet.
-    - name: Assert the role wrote the lines that the reordered file holds
-      ansible.builtin.assert:
-        that: written | symmetric_difference(reordered) == []
-        fail_msg: "Role output and reordered file differ: {{ written | symmetric_difference(reordered) }}"
-      vars:
-        written: >-
-          {{ (_host_config_file_initial.content | b64decode).splitlines()
-             | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | list }}
-        reordered: >-
-          {{ lookup('file', proxmox_lxc_host_config_path_root ~ '/4201.conf').splitlines()
-             | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | list }}
-
-    - name: Externally reorder equivalent Proxmox features
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct-features.txt"
-        mode: "0644"
-        content: "nesting=1,keyctl=1\n"
-
-    - name: Grow the root disk past its declared size out of band
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct-rootfs-size.txt"
-        mode: "0644"
-        content: "1T\n"
-
-    - name: Reset mock pct call log before reordered reconciliation
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct-calls.log"
-        mode: "0644"
-        content: ""
-
-    - name: Re-run semantically equivalent reordered host configuration
-      environment:
-        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
-      block:
-        - name: Include host configuration role for reordered reconciliation  # noqa: role-name[path]
-          ansible.builtin.include_role:
-            name: infrastructure/proxmox_lxc_host_config
-
-    - name: Read mock pct call log after reordered reconciliation
-      ansible.builtin.slurp:
-        src: "{{ temp_root }}/pct-calls.log"
-      register: _pct_calls_reordered
-
-    - name: Assert semantic reordering is unchanged and does not restart
-      ansible.builtin.assert:
-        that:
-          - not proxmox_lxc_host_config_result.overall_changed
-          - not proxmox_lxc_host_config_result.restart_required
+          - written | sort == desired | sort
+          # Same content as 4202 below, so its quiet run also proves that a
+          # plain rerun is quiet.
+          - >-
+            written | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | sort
+            == reordered | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | sort
+          - >-
+            changed_categories == ['bind_mounts', 'features', 'host_directories', 'idmap',
+                                   'nvidia', 'rootfs', 'sysctls', 'wireguard']
+          - >-
+            lookup('file', temp_root ~ '/4201.pct-calls').splitlines() | reject('match', 'config|status')
+            == ['set 4201 --features keyctl=1,nesting=1', 'resize 4201 rootfs 16G',
+                'reboot 4201', 'exec 4201 -- sh -c true']
+          - readiness_failure is search('LXC 4201 did not become ready for guest commands')
+          - readiness_failure is search('2s readiness deadline')
+          - readiness_failure is search('exceeded its 1s execution timeout')
           - not proxmox_lxc_host_config_result.restart_applied
-          - not proxmox_lxc_host_config_result.components.idmap.changed
-          - not proxmox_lxc_host_config_result.components.bind_mounts.changed
-          - not proxmox_lxc_host_config_result.components.nvidia.changed
-          - not proxmox_lxc_host_config_result.components.wireguard.changed
-          - not proxmox_lxc_host_config_result.components.sysctls.changed
-          - not proxmox_lxc_host_config_result.components.features.changed
-          - not proxmox_lxc_host_config_result.components.rootfs.changed
-          - "'set 4201 --features' not in (_pct_calls_reordered.content | b64decode)"
-          - "'resize 4201' not in (_pct_calls_reordered.content | b64decode)"
-          - "'status 4201' not in (_pct_calls_reordered.content | b64decode)"
-          - "'reboot 4201' not in (_pct_calls_reordered.content | b64decode)"
-          - "'exec 4201' not in (_pct_calls_reordered.content | b64decode)"
-        fail_msg: "Equivalent managed ordering caused a false change or restart"
+          - proxmox_lxc_host_config_result.restart_required
+      vars:
+        written: "{{ lookup('file', temp_root ~ '/4201.conf').splitlines() }}"
+        reordered: "{{ lookup('file', temp_root ~ '/4202.conf').splitlines() }}"
+        desired:
+          - "arch: amd64"
+          - "hostname: contract-host"
+          - "memory: 2048"
+          - "unprivileged: 1"
+          - "rootfs: local-lvm:contract-disk,size=16G"
+          - "lxc.idmap: u 0 100000 65536"
+          - "lxc.idmap: g 0 100000 65536"
+          - "mp0: /srv/media,mp=/media,ro=1,backup=0"
+          - "lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file"
+          - "lxc.sysctl.net.ipv4.ip_forward = 1"
+          - "lxc.sysctl.net.ipv6.conf.all.forwarding = 1"
+          - "lxc.apparmor.profile: unconfined"
+          - "lxc.environment: NVIDIA_VISIBLE_DEVICES=all"
+          - "lxc.environment: NVIDIA_DRIVER_CAPABILITIES=compute,utility,video"
+          - "lxc.hook.pre-start: sh -c '[ ! -f /dev/nvidia0 ] && /usr/bin/nvidia-modprobe -c0 -u'"
+          - "lxc.hook.mount: /usr/share/lxc/hooks/nvidia"
 
-    - name: Reduce every managed category to an empty desired set
-      ansible.builtin.set_fact:
-        proxmox_lxc_contract: >-
-          {{
-            proxmox_lxc_contract
-            | combine(
-                {
-                  'host_config': proxmox_lxc_contract.host_config
-                  | combine(
-                      {
-                        'bind_mounts': {},
-                        'idmap': [],
-                        'features': [],
-                        'configure_nvidia_runtime': false,
-                        'wireguard_kernel_module_access': false,
-                        'lxc_custom_sysctls': [],
-                        'lxc_disable_apparmor': false
-                      }
-                    )
-                }
-              )
-          }}
+    - name: Include host configuration role for the reordered container  # noqa: role-name[path]
+      ansible.builtin.include_role:
+        name: infrastructure/proxmox_lxc_host_config
+      vars:
+        proxmox_lxc_contract:
+          host_config: "{{ host_config | combine({'vmid': 4202}) }}"
 
-    - name: Report a root disk just under its declared size
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct-rootfs-size.txt"
-        mode: "0644"
-        content: "15872M\n"
+    - name: Assert an equivalent order is left alone and growing the root disk needs no restart
+      ansible.builtin.assert:
+        that:
+          # 4203 is seeded with the same file and has not been reconciled yet.
+          - lookup('file', temp_root ~ '/4202.conf') == lookup('file', temp_root ~ '/4203.conf')
+          - changed_categories == ['rootfs']
+          - >-
+            lookup('file', temp_root ~ '/4202.pct-calls').splitlines() | reject('match', 'config|status')
+            == ['resize 4202 rootfs 16G']
 
-    - name: Reset mock pct call log before semantic reduction
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct-calls.log"
-        mode: "0644"
-        content: ""
-
-    # The restarted container refuses guest commands twice before accepting them.
-    - name: Make guest-command readiness succeed only after failed attempts
-      ansible.builtin.file:
-        path: "{{ temp_root }}/pct-exec-delayed"
-        state: touch
-        mode: "0644"
-
-    - name: Apply semantic managed-state reduction
-      environment:
-        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
-      block:
-        - name: Include host configuration role for semantic reduction  # noqa: role-name[path]
-          ansible.builtin.include_role:
-            name: infrastructure/proxmox_lxc_host_config
-
-    - name: Read reduced container config file
-      ansible.builtin.slurp:
-        src: "{{ proxmox_lxc_host_config_path_root }}/4201.conf"
-      register: _host_config_file_reduced
-
-    - name: Read mock pct call log after semantic reduction
-      ansible.builtin.slurp:
-        src: "{{ temp_root }}/pct-calls.log"
-      register: _pct_calls_reduced
-
-    - name: Read guest-command readiness attempt count after semantic reduction
-      ansible.builtin.slurp:
-        src: "{{ temp_root }}/pct-exec-attempts.txt"
-      register: _pct_exec_attempts_reduced
+    - name: Include host configuration role for the emptied container  # noqa: role-name[path]
+      ansible.builtin.include_role:
+        name: infrastructure/proxmox_lxc_host_config
+      vars:
+        proxmox_lxc_contract:
+          host_config: >-
+            {{ host_config | combine({
+                 'vmid': 4203,
+                 'bind_mounts': {},
+                 'idmap': [],
+                 'features': [],
+                 'configure_nvidia_runtime': false,
+                 'wireguard_kernel_module_access': false,
+                 'lxc_custom_sysctls': [],
+                 'lxc_disable_apparmor': false,
+               }) }}
 
     - name: Assert empty desired sets remove only managed configuration
       ansible.builtin.assert:
         that:
-          - "'memory: 2048' in (_host_config_file_reduced.content | b64decode)"
-          - "'rootfs: local-lvm:vm-4201-disk-0,size=16G' in (_host_config_file_reduced.content | b64decode)"
-          - "'lxc.idmap:' not in (_host_config_file_reduced.content | b64decode)"
-          - "'mp0:' not in (_host_config_file_reduced.content | b64decode)"
-          - "'NVIDIA' not in (_host_config_file_reduced.content | b64decode)"
-          - "'lxc.hook.mount: /usr/share/lxc/hooks/nvidia' not in (_host_config_file_reduced.content | b64decode)"
-          - "'lxc.mount.entry: /dev/net/tun' not in (_host_config_file_reduced.content | b64decode)"
-          - "'lxc.sysctl.' not in (_host_config_file_reduced.content | b64decode)"
-          - "'lxc.apparmor.' not in (_host_config_file_reduced.content | b64decode)"
-          - proxmox_lxc_host_config_result.overall_changed
+          - >-
+            lookup('file', temp_root ~ '/4203.conf').splitlines() | sort
+            == ['arch: amd64', 'hostname: contract-host', 'memory: 2048',
+                'rootfs: local-lvm:contract-disk,size=16G', 'unprivileged: 1']
+          - changed_categories == ['bind_mounts', 'features', 'idmap', 'nvidia', 'sysctls', 'wireguard']
+          # The larger root disk is left alone, and the restart is published
+          # only after the guest accepted its third readiness attempt.
+          - >-
+            lookup('file', temp_root ~ '/4203.pct-calls').splitlines() | reject('match', 'config|status')
+            == ['set 4203 --delete features', 'reboot 4203'] + ['exec 4203 -- sh -c true'] * 3
           - proxmox_lxc_host_config_result.restart_applied
           - not proxmox_lxc_host_config_result.restart_required
-          - proxmox_lxc_host_config_result.components.idmap.changed
-          - proxmox_lxc_host_config_result.components.bind_mounts.changed
-          - proxmox_lxc_host_config_result.components.nvidia.changed
-          - proxmox_lxc_host_config_result.components.wireguard.changed
-          - proxmox_lxc_host_config_result.components.sysctls.changed
-          - proxmox_lxc_host_config_result.components.features.changed
-          - proxmox_lxc_host_config_result.components.rootfs.changed
-          - "'set 4201 --delete features' in (_pct_calls_reduced.content | b64decode)"
-          - "'resize 4201 rootfs 16G' in (_pct_calls_reduced.content | b64decode)"
-          - "'status 4201' in (_pct_calls_reduced.content | b64decode)"
-          - "'reboot 4201' in (_pct_calls_reduced.content | b64decode)"
-          # Delayed readiness: the seam retried until the guest command succeeded,
-          # and only then published restart_applied.
-          - "((_pct_exec_attempts_reduced.content | b64decode) | trim | int) == 3"
-          - "((_pct_calls_reduced.content | b64decode).split('exec 4201') | length) == 4"
-        fail_msg: "Empty desired sets did not remove all managed configuration"

@@ -6,152 +6,65 @@
   vars:
     proxmox_host_config_delegate: localhost
     proxmox_lxc_host_config_become: false
-    proxmox_lxc_host_config_path_root: "{{ temp_root }}/etc/pve/lxc"
-    proxmox_lxc_contract:
-      host_config:
-        vmid: 4202
-        hostname: missing-config-host
-        bind_mounts:
-          mp0: /srv/media,mp=/media
-        idmap:
-          - u 0 100000 65536
-          - g 0 100000 65536
-        features:
-          - nesting=1
-          - keyctl=1
-        wireguard_kernel_module_access: true
-        lxc_custom_sysctls:
-          - key: net.ipv4.ip_forward
-            value: 1
-        lxc_disable_apparmor: true
-        configure_nvidia_runtime: false
-        rootfs_size_gb: 16
+    proxmox_lxc_host_config_path_root: "{{ temp_root }}"
+    host_config:
+      hostname: missing-config-host
+      bind_mounts:
+        mp0: /srv/media,mp=/media
+      idmap:
+        - u 0 100000 65536
+        - g 0 100000 65536
+      features:
+        - nesting=1
+        - keyctl=1
+      wireguard_kernel_module_access: true
+      lxc_custom_sysctls:
+        - key: net.ipv4.ip_forward
+          value: 1
+      lxc_disable_apparmor: true
+      configure_nvidia_runtime: false
+      rootfs_size_gb: 16
+    changed_categories: >-
+      {{ proxmox_lxc_host_config_result.components | dict2items
+         | selectattr('value.changed') | map(attribute='key') | sort }}
   tasks:
-    - name: Create temp Proxmox config root without container config
-      ansible.builtin.file:
-        path: "{{ proxmox_lxc_host_config_path_root }}"
-        state: directory
-        mode: "0755"
-      check_mode: false
-
-    - name: Place mock pct script on PATH
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct"
-        mode: "0755"
-        content: |
-          #!/bin/sh
-          echo "$*" >> "{{ temp_root }}/pct-calls.log"
-          echo "pct should not be invoked in this check-mode fixture" >&2
-          exit 99
-
-    - name: Include host config tasks with mock pct on PATH
-      environment:
-        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
-      block:
-        - name: Include host configuration tasks for missing config
-          ansible.builtin.include_tasks: "../../../playbooks/roles/infrastructure/proxmox_lxc_host_config/tasks/main.yml"
-
-    - name: Check pct call log presence
-      ansible.builtin.stat:
-        path: "{{ temp_root }}/pct-calls.log"
-      register: _pct_call_log
+    # The role's nested concern path is intentional and part of this production-hierarchy fixture.
+    - name: Include host configuration role for the missing config  # noqa: role-name[path]
+      ansible.builtin.include_role:
+        name: infrastructure/proxmox_lxc_host_config
+      vars:
+        proxmox_lxc_contract:
+          host_config: "{{ host_config | combine({'vmid': 4202}) }}"
 
     - name: Assert host-config dry run safely skips runtime-sensitive reconciliation
       ansible.builtin.assert:
         that:
-          - not proxmox_lxc_host_config_result.overall_changed
+          - changed_categories == []
           - not proxmox_lxc_host_config_result.restart_required
           - not proxmox_lxc_host_config_result.restart_applied
-          - not proxmox_lxc_host_config_result.components.idmap.changed
-          - not proxmox_lxc_host_config_result.components.bind_mounts.changed
-          - not proxmox_lxc_host_config_result.components.nvidia.changed
-          - not proxmox_lxc_host_config_result.components.wireguard.changed
-          - not proxmox_lxc_host_config_result.components.sysctls.changed
-          - not proxmox_lxc_host_config_result.components.features.changed
-          - not _pct_call_log.stat.exists
+          - (temp_root ~ '/4202.conf') is not exists
+          - lookup('file', temp_root ~ '/4202.pct-calls') == ''
         fail_msg: "Check mode should skip host-config reconciliation cleanly when the container config file is absent"
 
-    - name: Seed existing divergent container config for check-mode comparison
-      ansible.builtin.copy:
-        dest: "{{ proxmox_lxc_host_config_path_root }}/4202.conf"
-        mode: "0644"
-        content: |
-          arch: amd64
-          hostname: missing-config-host
-          memory: 2048
-          unprivileged: 1
-          lxc.idmap: u 0 200000 65536
-          rootfs: local-lvm:vm-4202-disk-0,size=16G
-          mp0: /srv/old-media,mp=/media
-          lxc.environment: NVIDIA_VISIBLE_DEVICES=all
-          lxc.sysctl.net.ipv4.conf.all.forwarding = 1
-          lxc.apparmor.profile: generated
-      check_mode: false
+    - name: Remember the existing config
+      ansible.builtin.set_fact:
+        config_before: "{{ lookup('file', temp_root ~ '/4203.conf') }}"
 
-    - name: Place working mock pct script on PATH for existing config
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct"
-        mode: "0755"
-        content: |
-          #!/bin/sh
-          echo "$*" >> "{{ temp_root }}/pct-calls.log"
-          case "$1" in
-            config)
-              cat <<EOF
-          arch: amd64
-          features: fuse=1
-          rootfs: local-lvm:vm-4202-disk-0,size=8G
-          EOF
-              ;;
-            *)
-              echo "check mode must not execute mutating pct command: $*" >&2
-              exit 99
-              ;;
-          esac
-          exit 0
-      check_mode: false
-
-    - name: Reconcile existing divergent config in check mode
-      environment:
-        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
-      block:
-        # The role's nested concern path is intentional and part of this production-hierarchy fixture.
-        - name: Include host configuration role for existing config check  # noqa: role-name[path]
-          ansible.builtin.include_role:
-            name: infrastructure/proxmox_lxc_host_config
-
-    - name: Read existing container config after dry run
-      ansible.builtin.slurp:
-        src: "{{ proxmox_lxc_host_config_path_root }}/4202.conf"
-      register: _existing_config_after_check
-
-    - name: Read pct calls after existing-config dry run
-      ansible.builtin.slurp:
-        src: "{{ temp_root }}/pct-calls.log"
-      register: _pct_calls_after_check
+    - name: Include host configuration role for the existing config  # noqa: role-name[path]
+      ansible.builtin.include_role:
+        name: infrastructure/proxmox_lxc_host_config
+      vars:
+        proxmox_lxc_contract:
+          host_config: "{{ host_config | combine({'vmid': 4203}) }}"
 
     - name: Assert check mode reports semantic change without mutation
       ansible.builtin.assert:
         that:
-          - proxmox_lxc_host_config_result.overall_changed
+          - >-
+            changed_categories == ['bind_mounts', 'features', 'idmap', 'nvidia',
+                                   'rootfs', 'sysctls', 'wireguard']
           - proxmox_lxc_host_config_result.restart_required
           - not proxmox_lxc_host_config_result.restart_applied
-          - proxmox_lxc_host_config_result.components.idmap.changed
-          - proxmox_lxc_host_config_result.components.bind_mounts.changed
-          - proxmox_lxc_host_config_result.components.nvidia.changed
-          - proxmox_lxc_host_config_result.components.wireguard.changed
-          - proxmox_lxc_host_config_result.components.sysctls.changed
-          - proxmox_lxc_host_config_result.components.features.changed
-          - proxmox_lxc_host_config_result.components.rootfs.changed
-          - "'memory: 2048' in (_existing_config_after_check.content | b64decode)"
-          - "'lxc.idmap: u 0 200000 65536' in (_existing_config_after_check.content | b64decode)"
-          - "'mp0: /srv/old-media,mp=/media' in (_existing_config_after_check.content | b64decode)"
-          - "'NVIDIA_VISIBLE_DEVICES=all' in (_existing_config_after_check.content | b64decode)"
-          - "'lxc.sysctl.net.ipv4.conf.all.forwarding = 1' in (_existing_config_after_check.content | b64decode)"
-          - "'lxc.apparmor.profile: generated' in (_existing_config_after_check.content | b64decode)"
-          - "'config 4202' in (_pct_calls_after_check.content | b64decode)"
-          - "'set 4202' not in (_pct_calls_after_check.content | b64decode)"
-          - "'status 4202' not in (_pct_calls_after_check.content | b64decode)"
-          - "'reboot 4202' not in (_pct_calls_after_check.content | b64decode)"
-          - "'resize 4202' not in (_pct_calls_after_check.content | b64decode)"
+          - lookup('file', temp_root ~ '/4203.conf') == config_before
+          - lookup('file', temp_root ~ '/4203.pct-calls').splitlines() | unique == ['config 4203']
         fail_msg: "Check mode did not make the live semantic decision without mutation"
