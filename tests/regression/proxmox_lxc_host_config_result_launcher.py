@@ -36,7 +36,7 @@ snaptime: 1700000000
 #   4201 diverges in every category.
 #   4202 holds the desired state in another order.
 #   4203 starts like 4202 and has everything managed removed.
-#   4204 is 4202 with another bind mount, and is stopped.
+#   4204 is 4202 with another bind mount and no sections, and is stopped.
 #   4205 is edited between the role's read and its write.
 #   4206 has no config file, and 4207 has one that cannot be read.
 DIVERGED_CONFIG = """\
@@ -82,7 +82,7 @@ lxc.idmap: g 0 100000 65536
 lxc.hook.pre-start: sh -c '[ ! -f /dev/nvidia0 ] && /usr/bin/nvidia-modprobe -c0 -u'
 unprivileged: 1
 lxc.cgroup2.devices.allow: c 10:200 rwm
-lxc.sysctl.net.ipv4.ip_forward = 1
+lxc.sysctl.net.ipv4.ip_forward: 1
 """ + SECTIONS
 SEEDS = {
     "4201.conf": DIVERGED_CONFIG,
@@ -91,7 +91,7 @@ SEEDS = {
     "4202.pct-config": "features: nesting=1,keyctl=1\nrootfs: local-lvm:contract-disk,size=15872M\n",
     "4203.conf": REORDERED_CONFIG,
     "4203.pct-config": "features: nesting=1,keyctl=1\nrootfs: local-lvm:contract-disk,size=1T\n",
-    "4204.conf": REORDERED_CONFIG.replace("mp0: /srv/media,", "mp0: /srv/old-media,"),
+    "4204.conf": REORDERED_CONFIG.removesuffix(SECTIONS).replace("/srv/media,", "/srv/old-media,"),
     "4204.pct-config": "features: nesting=1,keyctl=1\nrootfs: local-lvm:contract-disk,size=16G\n",
     "4205.conf": DIVERGED_CONFIG,
     "4207.conf": DIVERGED_CONFIG,
@@ -131,7 +131,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="proxmox-lxc-host-config-") as temp_root:
         for name, content in SEEDS.items():
             (Path(temp_root) / name).write_text(content, encoding="utf-8")
-        for name, mode in (("pct", 0o755), ("sha1sum", 0o755), ("4207.conf", 0)):
+        for name, mode in (("pct", 0o755), ("sha1sum", 0o755), ("4204.conf", 0o640), ("4207.conf", 0)):
             (Path(temp_root) / name).chmod(mode)
 
         proc = subprocess.run(

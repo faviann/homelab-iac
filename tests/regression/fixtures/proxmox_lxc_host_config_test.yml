@@ -73,8 +73,8 @@
           # Same content as 4202 below, so its quiet run also proves that a
           # plain rerun is quiet.
           - >-
-            written | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | sort
-            == reordered | reject('match', '#') | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | sort
+            written | map('regex_findall', '[^ ,=:]+') | map('sort') | map('join', ' ') | sort
+            == reordered | reject('match', '#') | map('regex_findall', '[^ ,=:]+') | map('sort') | map('join', ' ') | sort
           - >-
             changed_categories == ['bind_mounts', 'features', 'host_directories', 'idmap',
                                    'nvidia', 'rootfs', 'sysctls', 'wireguard']
@@ -115,14 +115,15 @@
         name: infrastructure/proxmox_lxc_host_config
       vars:
         proxmox_lxc_contract:
-          host_config: "{{ host_config | combine({'vmid': 4202}) }}"
+          host_config: >-
+            {{ host_config | combine({'vmid': 4202, 'host_directories': [{'path': temp_root ~ '/srv/new'}]}) }}
 
-    - name: Assert an equivalent order is left alone and growing the root disk needs no restart
+    - name: Assert an equivalent order is left alone, and a new directory or a grown disk needs no restart
       ansible.builtin.assert:
         that:
           # 4203 is seeded with the same file and has not been reconciled yet.
           - conf_4202 == conf_4203
-          - changed_categories == ['rootfs']
+          - changed_categories == ['host_directories', 'rootfs']
           - >-
             lookup('file', temp_root ~ '/4202.pct-calls').splitlines() | reject('match', 'config|status')
             == ['resize 4202 rootfs 16G']
@@ -176,12 +177,18 @@
         proxmox_lxc_contract:
           host_config: "{{ host_config | combine({'vmid': 4204}) }}"
 
+    # /etc/pve refuses any mode but its own.
+    - name: Read the mode of the rewritten config
+      ansible.builtin.stat:
+        path: "{{ temp_root }}/4204.conf"
+      register: rewritten
+
     - name: Assert one changed category is rewritten alone and a stopped container stays stopped
       ansible.builtin.assert:
         that:
           - changed_categories == ['bind_mounts']
-          - conf_4204.split(written) | length == 2
-          - conf_4204 | replace(written, '') == conf_4202 | replace(equivalent, '')
+          - conf_4204 == conf_4202.split('\n[', 1)[0] | replace(equivalent, '') ~ written
+          - rewritten.stat.mode == '0640'
           - lookup('file', temp_root ~ '/4204.pct-calls').splitlines() == ['config 4204', 'status 4204']
           - proxmox_lxc_host_config_result.restart_required
           - not proxmox_lxc_host_config_result.restart_applied
