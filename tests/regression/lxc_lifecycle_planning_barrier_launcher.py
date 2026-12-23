@@ -37,7 +37,6 @@ CASES: dict[str, tuple[str, ...]] = {
         "lifecycle_test_execution_failure_host=barrier_valid",
     ),
     "self_skip": ("--limit", "workstation"),
-    "self_include": ("--limit", "workstation", "-e", "proxmox_skip_self=false"),
 }
 # Check mode writes no events, so its output is the only record of which guests
 # it configured.

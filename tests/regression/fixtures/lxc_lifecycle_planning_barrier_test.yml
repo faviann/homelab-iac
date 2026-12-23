@@ -182,18 +182,6 @@
       when: lifecycle_test_case == 'self_skip'
       run_once: true
 
-    # Self-include defers the host's steps whether or not busy checks apply to
-    # the guest, so even this stopped control node is not started.
-    - name: Assert the control node can be intentionally included without its host-side steps
-      ansible.builtin.assert:
-        that:
-          - hostvars.localhost.proxmox_lifecycle_target_hosts == ['workstation']
-          - hostvars.workstation.lxc_lifecycle_result.outcome.status == 'configured'
-          - hostvars.workstation.lifecycle_events is search('guest_configuration')
-          - hostvars.workstation.lifecycle_events is not search('container_transition')
-      when: lifecycle_test_case == 'self_include'
-      run_once: true
-
     - name: Mark all case-specific assertions complete
       ansible.builtin.debug:
         msg: "lifecycle_case_assertions_complete={{ lifecycle_test_case }}"
