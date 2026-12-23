@@ -110,7 +110,7 @@ unchanged:
 | `./validate.sh lifecycle` | `1` when a launcher fails |
 | `./validate.sh tests` | pytest's status: `1` for failed tests, `4` for a target pytest cannot load, and `5` when no test was collected |
 | `./validate.sh` | lint's status when lint fails, otherwise pytest's. Lifecycle launchers run as part of the tests. |
-| any `./validate.sh` form | `130` or `143` when interrupted |
+| any `./validate.sh` form | `130`, `143` or `129` when stopped by Ctrl-C, `SIGTERM` or a closed terminal |
 
 So a `2` from `./validate.sh` does not always mean invalid usage. Read stderr:
 wrapper usage errors name the command and point to `--help`.
