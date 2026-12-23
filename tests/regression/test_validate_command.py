@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Grammar and boundary coverage for the non-live validation command."""
+"""Contract of ./validate.sh, driven through a stand-in uv."""
 
 from __future__ import annotations
 
@@ -7,656 +6,326 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
 
-# This module covers signal cleanup, timed supervision, and checkout boundaries.
-pytestmark = pytest.mark.serial
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
-RUNNER = REPO_ROOT / "validate.sh"
-PYTEST_RUNNER = REPO_ROOT / "tests" / "run_pytest.sh"
-FIXTURE_INVENTORY = str(REPO_ROOT / "tests/fixtures/ansible/inventory.yml")
-FIXTURE_VAULT_PASSWORD_FILE = str(REPO_ROOT / "tests/fixtures/ansible/vault-pass")
-OPERATOR_MARKER = "operator-secret-marker-4f2b"
+FIXTURES = REPO_ROOT / "tests/fixtures/ansible"
+LAUNCHER_TESTS = "tests/regression/test_lifecycle_launchers.py"
+DECISION = "lxc_lifecycle_decision_launcher.py"
+BARRIER = "lxc_lifecycle_planning_barrier_launcher.py"
+RUN_LOCK = "lifecycle_run_lock_launcher.py"
 
-
-def validation_environment(
-    tmp_path: Path, *, fail_lint: bool = False, sentinel_mode: int | None = 0o600
-) -> dict[str, str]:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_uv = bin_dir / "uv"
-    fake_uv.write_text(
-        """#!/usr/bin/env python3
-import json
-import os
-import sys
-import time
-from pathlib import Path
-
-capture = Path(os.environ["VALIDATE_TEST_CAPTURE"])
-with capture.open("a", encoding="utf-8") as stream:
-    stream.write(json.dumps({
-        "argv": sys.argv[1:],
-        "cache_connection": os.environ.get("ANSIBLE_CACHE_PLUGIN_CONNECTION"),
+# Records the call, then runs the shell snippet the test chose for this step.
+FAKE_UV = f"""#!{sys.executable}
+import json, os, sys
+cwd = os.getcwd()
+os.chdir(os.environ["FAKE_UV_STATE"])
+argv = sys.argv[1:]
+if "scripts.live_dependencies" in argv:
+    step = "collections"
+elif "ansible-lint" in argv:
+    step = "lint"
+else:
+    step = "parallel" if "not serial" in argv else "serial"
+with open("calls", "a") as calls:
+    calls.write(json.dumps({{
+        "step": step,
+        "argv": argv,
+        "cwd": cwd,
         "inventory": os.environ.get("ANSIBLE_INVENTORY"),
-        "lifecycle_marker": os.environ.get("HOMELAB_IAC_LIFECYCLE_WRAPPER"),
-        "vault_password_file": os.environ.get("ANSIBLE_VAULT_PASSWORD_FILE"),
-    }) + "\\n")
+        "vault": os.environ.get("ANSIBLE_VAULT_PASSWORD_FILE"),
+        "cache": os.environ.get("ANSIBLE_CACHE_PLUGIN_CONNECTION"),
+        "addopts": os.environ.get("PYTEST_ADDOPTS"),
+    }}) + "\\n")
+os.execv("/bin/bash", ["bash", "-c", os.environ.get("FAKE_" + step.upper(), "")])
+"""
 
-phase = ""
-if "ansible-lint" in sys.argv:
-    phase = "lint"
-elif any(item.endswith("run_lxc_lifecycle_regressions.py") for item in sys.argv):
-    phase = "lifecycle"
-elif "pytest" in sys.argv:
-    phase = "pytest"
-lint_fails = phase == "lint" and os.environ["VALIDATE_TEST_FAIL_LINT"] == "1"
-if state_dir := os.environ.get("VALIDATE_TEST_HANDOFF_STATE"):
-    if phase:
-        state = Path(state_dir)
-        (state / f"{phase}.started").write_text(str(os.getpgid(0)))
-        release = "lint-release" if lint_fails else "release"
-        while not (state / release).exists():
-            time.sleep(0.01)
-        if phase == "lint":
-            status = 41 if lint_fails else 0
-        else:
-            status = int(os.environ[f"VALIDATE_TEST_{phase.upper()}_STATUS"])
-        if status == 0 or (
-            phase == "pytest"
-            and os.environ["VALIDATE_TEST_LIFECYCLE_STATUS"] != "0"
-        ):
-            time.sleep(0.2)
-        print(f"fake-{phase}-output", flush=True)
-        raise SystemExit(status)
-if lint_fails:
-    raise SystemExit(41)
-if phase == "pytest":
-    raise SystemExit(int(os.environ["VALIDATE_TEST_PYTEST_STATUS"]))
-""",
-        encoding="utf-8",
-    )
-    fake_uv.chmod(0o755)
 
-    env = os.environ.copy()
-    env.pop("HOMELAB_IAC_LIFECYCLE_WRAPPER", None)
-    env.update(
-        {
-            "ANSIBLE_INVENTORY": operator_sentinel(
-                tmp_path, "inventory", sentinel_mode
-            ),
-            "ANSIBLE_VAULT_PASSWORD_FILE": operator_sentinel(
-                tmp_path, "vault-pass", sentinel_mode
-            ),
-            "HOME": str(tmp_path / "home"),
-            "PATH": f"{bin_dir}:{env['PATH']}",
-            "VALIDATE_TEST_CAPTURE": str(tmp_path / "commands.json"),
-            "VALIDATE_TEST_FAIL_LINT": "1" if fail_lint else "0",
-            "VALIDATE_TEST_PYTEST_STATUS": "0",
+class Validate:
+    """One stand-in run: its state directory, the calls it made, and its result."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.state = tmp_path
+        (tmp_path / "bin").mkdir()
+        uv = tmp_path / "bin/uv"
+        uv.write_text(FAKE_UV, encoding="utf-8")
+        uv.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "FAKE_UV_STATE": str(tmp_path),
+            "TMPDIR": str(tmp_path),
+            # Operator values that no step may see.
+            "ANSIBLE_INVENTORY": "/operator/inventory",
+            "ANSIBLE_VAULT_PASSWORD_FILE": "/operator/vault-pass",
+            "ANSIBLE_CACHE_PLUGIN_CONNECTION": "/operator/cache",
+            "PYTEST_ADDOPTS": "--operator-option",
         }
-    )
-    return env
 
-
-def handoff_environment(
-    tmp_path: Path,
-    *,
-    fail_lint: bool = False,
-    lifecycle_status: int = 0,
-    pytest_status: int = 0,
-) -> dict[str, str]:
-    state_dir = tmp_path / "handoff-state"
-    state_dir.mkdir()
-    env = validation_environment(tmp_path, fail_lint=fail_lint)
-    env.update(
-        {
-            "VALIDATE_TEST_HANDOFF_STATE": str(state_dir),
-            "VALIDATE_TEST_LIFECYCLE_STATUS": str(lifecycle_status),
-            "VALIDATE_TEST_PYTEST_STATUS": str(pytest_status),
-        }
-    )
-    return env
-
-
-def wait_for_handoff_children(tmp_path: Path) -> list[int]:
-    markers = [
-        tmp_path / f"handoff-state/{phase}.started"
-        for phase in ("lint", "lifecycle", "pytest")
-    ]
-    deadline = time.monotonic() + 5
-    while not all(marker.exists() for marker in markers):
-        if time.monotonic() >= deadline:
-            raise AssertionError("timed out waiting for handoff children")
-        time.sleep(0.01)
-    return [int(marker.read_text()) for marker in markers]
-
-
-def operator_sentinel(tmp_path: Path, name: str, mode: int | None = 0o600) -> str:
-    """An operator input the command must neither read nor disclose.
-
-    Three variants detect different faults. At ``0o600`` a disclosing read
-    surfaces the marker in the command's own output. At ``0o000`` a silent
-    read fails for non-root users, even when guarded by an existence check.
-    With ``None`` the path does not exist, so an unguarded read fails under
-    every uid, including root. Failed reads abort the command even when
-    nothing is printed, unless the command tolerates the failure.
-    """
-    sentinel = tmp_path / f"operator-{name}"
-    if mode is not None:
-        sentinel.write_text(f"{OPERATOR_MARKER}\n", encoding="utf-8")
-        sentinel.chmod(mode)
-    return str(sentinel)
-
-
-def run_validation(
-    env: dict[str, str],
-    cwd: Path,
-    *arguments: str,
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [str(RUNNER), *arguments],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=30,
-    )
-
-
-def captured_commands(tmp_path: Path) -> list[dict[str, object]]:
-    capture = tmp_path / "commands.json"
-    if not capture.exists():
-        return []
-    return [json.loads(line) for line in capture.read_text().splitlines()]
-
-
-def child_kind(argv: list[str]) -> str:
-    if "scripts.live_dependencies" in argv:
-        return "reconcile"
-    if "ansible-lint" in argv:
-        return "lint"
-    if any(item.endswith("run_lxc_lifecycle_regressions.py") for item in argv):
-        return "lifecycle"
-    if "pytest" in argv:
-        return "tests"
-    return f"unrecognized:{' '.join(argv)}"
-
-
-def child_kinds(commands: list[dict[str, object]]) -> list[str]:
-    return [child_kind(entry["argv"]) for entry in commands]
-
-
-def child_options(argv: list[str], marker: str) -> list[str]:
-    """The arguments the command forwarded after the child it selected."""
-    for index, item in enumerate(argv):
-        if item == marker or item.endswith(marker):
-            return argv[index + 1 :]
-    raise AssertionError(f"{marker} missing from {argv}")
-
-
-def assert_validation_caches_were_removed(
-    commands: list[dict[str, object]], expected_count: int = 1
-) -> None:
-    cache_connections = {entry["cache_connection"] for entry in commands}
-    assert len(cache_connections) == expected_count
-    for cache_connection in cache_connections:
-        assert isinstance(cache_connection, str)
-        assert not Path(cache_connection).exists()
-
-
-def assert_fixture_environment(
-    commands: list[dict[str, object]], expected_cache_count: int = 1
-) -> None:
-    assert commands
-    for entry in commands:
-        assert entry["argv"][:2] == ["run", "--locked"]
-        assert entry["inventory"] == FIXTURE_INVENTORY
-        assert entry["vault_password_file"] == FIXTURE_VAULT_PASSWORD_FILE
-        assert entry["lifecycle_marker"] is None
-    assert_validation_caches_were_removed(commands, expected_cache_count)
-
-
-def assert_isolated(
-    result: subprocess.CompletedProcess[str],
-    commands: list[dict[str, object]],
-    expected_cache_count: int = 1,
-) -> None:
-    """Every child saw the fixture inputs, and no operator input was disclosed."""
-    assert OPERATOR_MARKER not in result.stdout
-    assert OPERATOR_MARKER not in result.stderr
-    assert_fixture_environment(commands, expected_cache_count)
-
-
-# --- AC1 / AC6: the no-argument comprehensive handoff run -------------------
-
-
-def test_no_argument_run_is_the_comprehensive_non_live_handoff_validation(
-    tmp_path: Path,
-) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, tmp_path)
-
-    assert result.returncode == 0, result.stderr
-    commands = captured_commands(tmp_path)
-    kinds = child_kinds(commands)
-    assert kinds[0] == "reconcile"
-    assert set(kinds[1:]) == {"lint", "lifecycle", "tests"}
-    lifecycle_command = next(
-        command for command in commands if child_kind(command["argv"]) == "lifecycle"
-    )
-    assert child_options(lifecycle_command["argv"], "run_lxc_lifecycle_regressions.py") == [
-        "--full"
-    ]
-    assert_isolated(result, commands, expected_cache_count=4)
-    assert not (Path(env["HOME"]) / ".ansible/homelab-iac-lifecycle.lock").exists()
-
-
-@pytest.mark.parametrize(
-    ("lifecycle_status", "pytest_status"),
-    [(0, 0), (41, 0), (0, 43), (41, 43)],
-)
-def test_handoff_overlaps_and_reports_both_natural_results(
-    tmp_path: Path,
-    lifecycle_status: int,
-    pytest_status: int,
-) -> None:
-    env = handoff_environment(
-        tmp_path,
-        lifecycle_status=lifecycle_status,
-        pytest_status=pytest_status,
-    )
-    process = subprocess.Popen(
-        [str(RUNNER)],
-        cwd=REPO_ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        wait_for_handoff_children(tmp_path)
-        (tmp_path / "handoff-state/release").touch()
-        stdout, stderr = process.communicate(timeout=10)
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=5)
-
-    assert process.returncode == (lifecycle_status or pytest_status)
-    for phase, status in (("lifecycle", lifecycle_status), ("pytest", pytest_status)):
-        stream = stdout if status == 0 else stderr
-        result = "passed" if status == 0 else f"failed (exit {status})"
-        assert f"validate.sh: {phase} {result}" in stream
-        assert f"fake-{phase}-output" in stream
-
-
-@pytest.mark.parametrize(
-    ("signal_number", "expected_returncode"),
-    [(signal.SIGINT, 130), (signal.SIGTERM, 143)],
-)
-def test_handoff_signal_cleans_up_started_process_groups_before_returning(
-    tmp_path: Path, signal_number: int, expected_returncode: int
-) -> None:
-    env = handoff_environment(tmp_path)
-    process = subprocess.Popen(
-        [str(RUNNER)],
-        cwd=REPO_ROOT,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    try:
-        process_groups = wait_for_handoff_children(tmp_path)
-        os.kill(process.pid, signal_number)
-        process.wait(timeout=10)
-
-        assert process.returncode == expected_returncode
-        for pgid in process_groups:
-            with pytest.raises(ProcessLookupError):
-                os.killpg(pgid, 0)
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=5)
-
-
-def test_no_argument_run_stops_when_lint_fails(tmp_path: Path) -> None:
-    env = handoff_environment(tmp_path, fail_lint=True)
-    process = subprocess.Popen(
-        [str(RUNNER)],
-        cwd=REPO_ROOT,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        process_groups = wait_for_handoff_children(tmp_path)
-        (tmp_path / "handoff-state/lint-release").touch()
-        _, stderr = process.communicate(timeout=10)
-
-        assert process.returncode == 41
-        assert "fake-lint-output" in stderr
-        assert not (tmp_path / "handoff-state/release").exists()
-        for pgid in process_groups:
-            with pytest.raises(ProcessLookupError):
-                os.killpg(pgid, 0)
-        assert_validation_caches_were_removed(captured_commands(tmp_path), 4)
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=5)
-
-
-# --- AC8: grammar and exit convention --------------------------------------
-
-
-def test_help_exits_zero_and_names_every_operation(tmp_path: Path) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "--help")
-
-    assert result.returncode == 0, result.stderr
-    output = f"{result.stdout}\n{result.stderr}"
-    for operation in ("lint", "lifecycle", "tests"):
-        assert operation in output
-    assert captured_commands(tmp_path) == []
-
-
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        ("bogus",),
-        ("--bogus",),
-        ("lint", "--bogus"),
-        ("lifecycle", "--bogus"),
-        ("tests", "--bogus"),
-    ],
-)
-def test_unknown_operation_or_option_is_invalid_usage(
-    tmp_path: Path, arguments: tuple[str, ...]
-) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, *arguments)
-
-    assert result.returncode == 2, result.stdout
-    assert captured_commands(tmp_path) == []
-
-
-# --- AC2 / AC3 / AC4: the targeted feedback operations ----------------------
-
-
-def test_lint_reconciles_collections_then_runs_repo_wide_lint(tmp_path: Path) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "lint")
-
-    assert result.returncode == 0, result.stderr
-    commands = captured_commands(tmp_path)
-    assert child_kinds(commands) == ["reconcile", "lint"]
-    assert child_options(commands[1]["argv"], "ansible-lint") == []
-    assert_isolated(result, commands)
-
-
-def test_lint_rejects_a_path_argument(tmp_path: Path) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "lint", "playbooks")
-
-    assert result.returncode == 2, result.stdout
-    assert captured_commands(tmp_path) == []
-
-
-def test_lifecycle_runs_the_fast_path_by_default(tmp_path: Path) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "lifecycle")
-
-    assert result.returncode == 0, result.stderr
-    commands = captured_commands(tmp_path)
-    assert child_kinds(commands) == ["lifecycle"]
-    assert child_options(commands[0]["argv"], "run_lxc_lifecycle_regressions.py") == []
-    assert_isolated(result, commands)
-
-
-@pytest.mark.parametrize(
-    ("arguments", "forwarded"),
-    [
-        (("--full",), ["--full"]),
-        (
-            ("--only", "lxc_lifecycle_decision_launcher.py"),
-            ["--only", "lxc_lifecycle_decision_launcher.py"],
-        ),
-        (
-            (
-                "--only",
-                "lxc_lifecycle_decision_launcher.py",
-                "--only",
-                "lifecycle_run_lock_launcher.py",
-            ),
-            [
-                "--only",
-                "lxc_lifecycle_decision_launcher.py",
-                "--only",
-                "lifecycle_run_lock_launcher.py",
-            ],
-        ),
-        (("--fail-fast",), ["--fail-fast"]),
-        (("--full", "--fail-fast"), ["--full", "--fail-fast"]),
-    ],
-)
-def test_lifecycle_forwards_every_supported_selection(
-    tmp_path: Path, arguments: tuple[str, ...], forwarded: list[str]
-) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "lifecycle", *arguments)
-
-    assert result.returncode == 0, result.stderr
-    commands = captured_commands(tmp_path)
-    assert child_kinds(commands) == ["lifecycle"]
-    assert (
-        child_options(commands[0]["argv"], "run_lxc_lifecycle_regressions.py")
-        == forwarded
-    )
-
-
-def test_lifecycle_rejects_only_combined_with_full(tmp_path: Path) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(
-        env,
-        REPO_ROOT,
-        "lifecycle",
-        "--full",
-        "--only",
-        "lxc_lifecycle_decision_launcher.py",
-    )
-
-    assert result.returncode == 2, result.stdout
-    assert captured_commands(tmp_path) == []
-
-
-def test_tests_runs_the_whole_suite_without_a_target(tmp_path: Path) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "tests")
-
-    assert result.returncode == 0, result.stderr
-    commands = captured_commands(tmp_path)
-    kinds = child_kinds(commands)
-    assert kinds[0] == "reconcile"
-    assert set(kinds[1:]) == {"tests"}
-    assert_isolated(result, commands)
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        "tests/regression/test_validate_command.py",
-        "tests/regression/test_validate_command.py"
-        "::test_lint_reconciles_collections_then_runs_repo_wide_lint",
-    ],
-)
-def test_tests_forwards_an_in_tree_target(tmp_path: Path, target: str) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "tests", target)
-
-    assert result.returncode == 0, result.stderr
-    commands = captured_commands(tmp_path)
-    assert child_kinds(commands)[0] == "reconcile"
-    assert set(child_kinds(commands[1:])) == {"tests"}
-    assert all(target in command["argv"] for command in commands[1:])
-
-
-@pytest.mark.parametrize("pytest_status", [2, 3, 5])
-def test_tests_preserves_exceptional_and_empty_statuses(
-    tmp_path: Path, pytest_status: int
-) -> None:
-    env = validation_environment(tmp_path)
-    env["VALIDATE_TEST_PYTEST_STATUS"] = str(pytest_status)
-
-    result = run_validation(env, REPO_ROOT, "tests")
-
-    assert result.returncode == pytest_status
-
-
-def test_real_pytest_runner_continues_after_serial_failure(tmp_path: Path) -> None:
-    # The parallel probe is its own marker file, so the serial failure that
-    # drives the exit status does not decide continuation.
-    (tmp_path / "pytest.ini").write_text(
-        "[pytest]\nmarkers =\n    serial: temporary isolated runner fixture\n",
-        encoding="utf-8",
-    )
-    probes = tmp_path / "probes"
-    probes.mkdir()
-    (tmp_path / "test_serial_failure.py").write_text(
-        "import pytest\n\n"
-        "pytestmark = pytest.mark.serial\n\n"
-        "def test_serial_failure():\n"
-        "    assert False, 'intentional serial failure for runner regression'\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "test_parallel_probe.py").write_text(
-        "import os\nfrom pathlib import Path\n\n"
-        "def test_parallel_probe_runs():\n"
-        "    assert os.environ.get('PYTEST_XDIST_WORKER')\n"
-        "    (Path(os.environ['PYTEST_RUNNER_PROBES']) / 'parallel-probe').touch()\n",
-        encoding="utf-8",
-    )
-    env = os.environ.copy()
-    env["PYTEST_RUNNER_PROBES"] = str(probes)
-
-    result = subprocess.run(
-        ["bash", str(PYTEST_RUNNER), str(tmp_path)],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    output = f"{result.stdout}\n{result.stderr}"
-
-    assert sorted(path.name for path in probes.iterdir()) == ["parallel-probe"], output
-    assert result.returncode == 1, output
-    assert "intentional serial failure for runner regression" in output
-
-
-@pytest.mark.parametrize("target", ["validate.sh", "../outside/test_x.py"])
-def test_tests_rejects_a_target_outside_the_test_tree(
-    tmp_path: Path, target: str
-) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "tests", target)
-
-    assert result.returncode == 2, result.stdout
-    assert captured_commands(tmp_path) == []
-
-
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        ("lint", "--bogus:--help"),
-        ("lifecycle", "--fail-fast:--help"),
-        ("tests", "validate.sh:--help"),
-        ("tests", "/etc/passwd:--help"),
-    ],
-)
-def test_a_help_suffixed_argument_is_still_judged_by_its_own_branch(
-    tmp_path: Path, arguments: tuple[str, ...]
-) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, *arguments)
-
-    assert result.returncode == 2, result.stdout
-    assert captured_commands(tmp_path) == []
-
-
-@pytest.mark.parametrize("operation", ["lint", "lifecycle", "tests"])
-def test_help_after_any_operation_exits_zero(
-    tmp_path: Path, operation: str
-) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, operation, "--help")
-
-    assert result.returncode == 0, result.stderr
-    assert "lifecycle" in f"{result.stdout}\n{result.stderr}"
-    assert captured_commands(tmp_path) == []
-
-
-@pytest.mark.parametrize("target", ["", "::test_foo"])
-def test_an_unusable_test_target_reports_the_commands_own_usage_error(
-    tmp_path: Path, target: str
-) -> None:
-    env = validation_environment(tmp_path)
-
-    result = run_validation(env, REPO_ROOT, "tests", target)
-
-    assert result.returncode == 2, result.stdout
-    assert result.stderr.startswith("validate.sh: test target outside tests/")
-    assert "realpath" not in result.stderr
-    assert captured_commands(tmp_path) == []
-
-
-# --- AC7 / AC10: the shared fixture boundary and agent safety ---------------
-
-# Each operation's selection test above observes, for its own entry path, that
-# every child receives the fixture inputs and that a readable operator input is
-# never disclosed. validate.sh overwrites both variables once, before any
-# operation-specific branch starts a child. Before that point it runs only the
-# argument parser and the uv prerequisite check; neither, including the
-# parser's per-operation branches, touches either variable.
-# So one entry path suffices to catch a silent read of operator input there.
-
-
-@pytest.mark.parametrize(
-    "sentinel_mode", [0o000, None], ids=["unreadable", "nonexistent"]
-)
-def test_handoff_replaces_operator_inputs_without_reading_them(
-    tmp_path: Path, sentinel_mode: int | None
-) -> None:
-    if sentinel_mode == 0o000 and os.geteuid() == 0:
-        pytest.skip(
-            "root bypasses mode bits, so an unreadable sentinel cannot detect "
-            "a silent read"
+    def start(self, *arguments: str, **steps: str) -> subprocess.Popen[str]:
+        snippets = {f"FAKE_{step.upper()}": snippet for step, snippet in steps.items()}
+        return subprocess.Popen(
+            [str(REPO_ROOT / "validate.sh"), *arguments],
+            cwd=self.state,
+            env={**self.env, **snippets},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            # What a job started in the background inherits.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN),
         )
-    env = validation_environment(tmp_path, sentinel_mode=sentinel_mode)
 
-    result = run_validation(env, REPO_ROOT)
+    def run(self, *arguments: str, **steps: str) -> subprocess.CompletedProcess[str]:
+        with self.start(*arguments, **steps) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                raise
+        return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
-    # An unreadable or nonexistent sentinel aborts any read before exit 0.
+    @property
+    def calls(self) -> list[dict[str, object]]:
+        calls = self.state / "calls"
+        return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+
+    @property
+    def steps(self) -> list[str]:
+        return [call["step"] for call in self.calls]
+
+
+@pytest.fixture
+def validate(tmp_path: Path) -> Validate:
+    return Validate(tmp_path)
+
+
+def wait_for(*paths: Path) -> None:
+    deadline = time.monotonic() + 60
+    while not all(path.exists() for path in paths):
+        assert time.monotonic() < deadline, f"never appeared: {paths}"
+        time.sleep(0.02)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_handoff_overlaps_lint_with_the_tests_and_then_runs_serial_tests_alone(
+    validate: Validate,
+) -> None:
+    # Lint and the parallel tests each wait for the other, so a run that did
+    # not overlap them would never finish.
+    result = validate.run(
+        lint="touch lint; until [ -e parallel ]; do sleep .02; done; echo from-lint; touch lint-done",
+        parallel="touch parallel; until [ -e lint ]; do sleep .02; done; echo from-parallel; touch parallel-done",
+        serial="[ -e lint-done ] && [ -e parallel-done ] && echo from-serial",
+    )
+
     assert result.returncode == 0, result.stderr
-    assert_isolated(result, captured_commands(tmp_path), expected_cache_count=4)
+    assert validate.steps[0] == "collections"
+    assert sorted(validate.steps[1:3]) == ["lint", "parallel"]
+    assert validate.steps[3:] == ["serial"]
+    for step in ("lint", "parallel", "serial"):
+        assert f"from-{step}" in result.stdout
+    # Lifecycle launchers are part of the handoff.
+    assert not any("--ignore" in argument for call in validate.calls for argument in call["argv"])
+
+
+@pytest.mark.parametrize("operation", [(), ("lint",), ("lifecycle",), ("tests",)])
+def test_every_step_gets_fixtures_and_a_private_temporary_cache(
+    validate: Validate, operation: tuple[str, ...]
+) -> None:
+    result = validate.run(*operation)
+
+    assert result.returncode == 0, result.stderr
+    assert validate.calls
+    for call in validate.calls:
+        assert call["argv"][:2] == ["run", "--locked"]
+        assert call["cwd"] == str(REPO_ROOT)
+        assert call["inventory"] == str(FIXTURES / "inventory.yml")
+        assert call["vault"] == str(FIXTURES / "vault-pass")
+        assert call["addopts"] is None
+        assert Path(call["cache"]).is_relative_to(validate.state)
+    assert len({call["cache"] for call in validate.calls}) == len(validate.calls)
+    # The run's scratch directory is gone.
+    assert sorted(path.name for path in validate.state.iterdir()) == ["bin", "calls"]
+
+
+@pytest.mark.parametrize(
+    ("parallel", "serial", "expected"),
+    [(1, 0, 1), (0, 1, 1), (5, 0, 0), (0, 5, 0), (5, 1, 1), (5, 5, 5)],
+)
+def test_both_test_steps_run_and_a_failure_in_either_fails_the_run(
+    validate: Validate, parallel: int, serial: int, expected: int
+) -> None:
+    result = validate.run(
+        parallel=f"echo from-parallel; exit {parallel}", serial=f"echo from-serial; exit {serial}"
+    )
+
+    assert result.returncode == expected
+    assert "from-parallel" in result.stdout + result.stderr
+    assert "from-serial" in result.stdout
+    failed = [f"{name} tests" for name, status in (("parallel", parallel), ("serial", serial)) if status == 1]
+    if failed:
+        assert result.stderr.endswith(f"validate.sh: failed: {', '.join(failed)}\n")
+
+
+@pytest.mark.parametrize("status", ["exit 3", "exit 4", "kill -KILL $$"])
+def test_a_pytest_run_that_broke_ends_the_run_with_its_status(
+    validate: Validate, status: str
+) -> None:
+    result = validate.run("tests", serial=status)
+
+    assert result.returncode == (137 if "kill" in status else int(status[-1]))
+    assert validate.steps == ["collections", "serial"]
+
+
+def test_a_failed_collection_install_stops_before_any_gate(validate: Validate) -> None:
+    assert validate.run(collections="exit 1").returncode == 1
+    assert validate.steps == ["collections"]
+
+
+STUBBORN = "(trap '' INT TERM; exec sleep 300) & echo $! >{0}-child; echo $$ >{0}-leader; mv {0}-child {0}; exec sleep 300"
+
+
+def test_a_lint_failure_stops_the_tests(validate: Validate) -> None:
+    result = validate.run(
+        lint="until [ -e parallel ]; do sleep .02; done; echo from-lint; exit 41",
+        parallel=STUBBORN.format("parallel"),
+    )
+
+    assert result.returncode == 41
+    assert "from-lint" in result.stderr
+    assert "serial" not in validate.steps
+    assert_gone(validate, "parallel")
+
+
+@pytest.mark.parametrize("operation", [(), ("tests",)])
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_an_interrupted_run_leaves_no_process_behind(
+    validate: Validate, operation: tuple[str, ...], number: signal.Signals
+) -> None:
+    steps = ("serial",) if operation else ("lint", "parallel")
+    with validate.start(*operation, **{step: STUBBORN.format(step) for step in steps}) as process:
+        try:
+            wait_for(*(validate.state / step for step in steps))
+        finally:
+            process.send_signal(number)
+        assert process.wait(timeout=60) == 128 + number
+
+    assert_gone(validate, *steps)
+    assert not list(validate.state.glob("homelab-validate-*"))
+
+
+def assert_gone(validate: Validate, *steps: str) -> None:
+    pids = [int((validate.state / f"{step}{part}").read_text()) for step in steps for part in ("", "-leader")]
+    # A killed orphan stays visible until init reaps it.
+    deadline = time.monotonic() + 10
+    while any(map(alive, pids)) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not [pid for pid in pids if alive(pid)]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (("bogus",), "invalid choice"),
+        (("--bogus",), "unrecognized arguments"),
+        (("lint", "--bogus"), "unrecognized arguments"),
+        (("lint", "playbooks"), "unrecognized arguments"),
+        (("lint", "--bogus:--help"), "unrecognized arguments"),
+        (("lifecycle", "--ful"), "unrecognized arguments"),
+        (("lifecycle", "--only"), "expected one argument"),
+        (("lifecycle", "--only", "missing.py"), DECISION),
+        (("lifecycle", "--full", "--only", DECISION), "not allowed with"),
+        (("tests", "--bogus"), "unrecognized arguments"),
+        (("tests", "validate.sh"), "test target outside tests/"),
+        (("tests", "../outside/test_x.py"), "test target outside tests/"),
+        (("tests", "tests/../validate.sh"), "test target outside tests/"),
+        (("tests", ""), "test target outside tests/"),
+        (("tests", "::test_foo"), "test target outside tests/"),
+    ],
+)
+def test_invalid_usage_exits_2_before_any_work(
+    validate: Validate, arguments: tuple[str, ...], message: str
+) -> None:
+    result = validate.run(*arguments)
+
+    assert result.returncode == 2
+    assert result.stderr.startswith("validate.sh: ")
+    assert message in result.stderr
+    assert "--help" in result.stderr
+    assert validate.calls == []
+
+
+@pytest.mark.parametrize("operation", [(), ("lint",), ("lifecycle",), ("tests",)])
+def test_help_names_every_operation(validate: Validate, operation: tuple[str, ...]) -> None:
+    result = validate.run(*operation, "--help")
+
+    assert result.returncode == 0
+    for name in ("lint", "lifecycle", "tests"):
+        assert f"  {name} " in result.stdout
+    assert validate.calls == []
+
+
+def test_lint_runs_repo_wide(validate: Validate) -> None:
+    validate.run("lint")
+
+    assert validate.steps == ["collections", "lint"]
+    assert validate.calls[1]["argv"][-1] == "ansible-lint"
+
+
+@pytest.mark.parametrize("target", [(), ("tests/unit/test_x.py::test_y[a::b]", "tests/regression")])
+def test_tests_forwards_its_targets_and_leaves_the_launchers_out(
+    validate: Validate, target: tuple[str, ...]
+) -> None:
+    validate.run("tests", *target)
+
+    assert validate.steps == ["collections", "serial", "parallel"]
+    for call in validate.calls[1:]:
+        assert call["argv"][-1 - len(target) :] == [f"--ignore={LAUNCHER_TESTS}", *target]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "selected"),
+    [
+        ((), [DECISION, BARRIER]),
+        (("--only", RUN_LOCK, "--only", DECISION), [RUN_LOCK, DECISION]),
+        (("--full",), sorted(path.name for path in (REPO_ROOT / "tests/regression").glob("*_launcher.py"))),
+    ],
+)
+def test_lifecycle_selects_launchers(
+    validate: Validate, arguments: tuple[str, ...], selected: list[str]
+) -> None:
+    validate.run("lifecycle", *arguments)
+
+    assert validate.steps == ["serial", "parallel"]
+    node_ids = [f"{LAUNCHER_TESTS}::test_launcher[{name}]" for name in selected]
+    for call in validate.calls:
+        assert call["argv"][-len(selected) :] == node_ids
+        assert "--exitfirst" not in call["argv"]
+    # Real pytest finds a test behind every node ID.
+    collected = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "--quiet", *node_ids],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert collected.returncode == 0, collected.stdout + collected.stderr
+
+
+def test_fail_fast_stops_after_the_first_failure(validate: Validate) -> None:
+    result = validate.run("lifecycle", "--full", "--fail-fast", serial="exit 1")
+
+    assert result.returncode == 1
+    assert validate.steps == ["serial"]
+    assert "--exitfirst" in validate.calls[0]["argv"]

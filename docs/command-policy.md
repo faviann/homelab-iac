@@ -107,9 +107,10 @@ unchanged:
 | `./run.sh`, `./recover.sh`, live `./inspect.sh` operations | `1` when the playbook fails. A dependency reconciliation failure passes its own status through, usually `1`. |
 | `./inspect.sh vars` | `1` |
 | `./validate.sh lint` | `ansible-lint`'s status, for example `2` when it finds violations |
-| `./validate.sh lifecycle` | `1` when a launcher fails, and `2` when the runner rejects an unregistered launcher |
+| `./validate.sh lifecycle` | `1` when a launcher fails |
 | `./validate.sh tests` | pytest's status: `1` for failed tests, `4` for a target pytest cannot load, and `5` when no test was collected |
-| `./validate.sh` | the status of the first failing gate, checked as lint, then lifecycle, then tests. `130` or `143` when interrupted. |
+| `./validate.sh` | lint's status when lint fails, otherwise pytest's. Lifecycle launchers run as part of the tests. |
+| any `./validate.sh` form | `130` or `143` when interrupted |
 
 So a `2` from `./validate.sh` does not always mean invalid usage. Read stderr:
 wrapper usage errors name the command and point to `--help`.
@@ -408,7 +409,7 @@ Agent use of a documented raw command is a separate decision:
 | `ansible-vault view` | `./vault.sh check`, which verifies the vault, or `./vault.sh diff`, which names changed keys. No operation prints decrypted contents |
 | `ansible-lint` | `./validate.sh lint` |
 | `uv lock --upgrade-package <package>` | `./setup.sh upgrade <package>...` |
-| the lifecycle regression runner | `./validate.sh lifecycle [--full] [--only <launcher.py>]... [--fail-fast]` |
+| a `*_launcher.py` file run with `python` | `./validate.sh lifecycle [--full] [--only <launcher.py>]... [--fail-fast]` |
 | `pytest`, `python -m unittest`, or a test file run with `python` | `./validate.sh tests [<target>...]` |
 | `python -c "import proxmoxer, requests"` | none. `./setup.sh sync` repairs the environment it only probed |
 | `./configure-vault.sh` | `./vault.sh configure` |
