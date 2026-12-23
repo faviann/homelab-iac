@@ -13,24 +13,8 @@
   delegate_to: "{{ proxmox_host_config_delegate }}"
   become: "{{ proxmox_lxc_host_config_become }}"
 
-- name: Publish host-directory reconciliation result
+- name: Record a host directory change  # noqa: no-handler
   ansible.builtin.set_fact:
-    infrastructure_proxmox_lxc_host_config_component_results: >-
-      {{
-        infrastructure_proxmox_lxc_host_config_component_results
-        | combine(
-            {
-              'host_directories': {
-                'changed': (
-                  infrastructure_proxmox_lxc_host_config_host_directories.results
-                  | selectattr('changed', 'defined')
-                  | selectattr('changed')
-                  | list
-                  | length > 0
-                ),
-                'restart_required': false
-              }
-            },
-            recursive=True
-          )
-      }}
+    infrastructure_proxmox_lxc_host_config_changed_categories: >-
+      {{ infrastructure_proxmox_lxc_host_config_changed_categories + ['host_directories'] }}
+  when: infrastructure_proxmox_lxc_host_config_host_directories is changed

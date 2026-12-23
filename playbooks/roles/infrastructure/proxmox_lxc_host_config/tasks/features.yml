@@ -105,24 +105,10 @@
     infrastructure_proxmox_lxc_host_config_target_features_list
     == infrastructure_proxmox_lxc_host_config_current_features_list
 
-- name: Publish feature reconciliation result
+- name: Record a feature change
   ansible.builtin.set_fact:
-    infrastructure_proxmox_lxc_host_config_component_results: >-
-      {{
-        infrastructure_proxmox_lxc_host_config_component_results
-        | combine(
-            {
-              'features': {
-                'changed': (
-                  infrastructure_proxmox_lxc_host_config_target_features_list
-                  != infrastructure_proxmox_lxc_host_config_current_features_list
-                ),
-                'restart_required': (
-                  infrastructure_proxmox_lxc_host_config_target_features_list
-                  != infrastructure_proxmox_lxc_host_config_current_features_list
-                )
-              }
-            },
-            recursive=True
-          )
-      }}
+    infrastructure_proxmox_lxc_host_config_changed_categories: >-
+      {{ infrastructure_proxmox_lxc_host_config_changed_categories + ['features'] }}
+  when: >-
+    infrastructure_proxmox_lxc_host_config_target_features_list
+    != infrastructure_proxmox_lxc_host_config_current_features_list

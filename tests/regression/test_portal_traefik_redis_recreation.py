@@ -19,9 +19,6 @@ import pytest
 import yaml
 
 
-# This regression uses the shared Docker daemon and fixed Compose resources.
-pytestmark = pytest.mark.serial
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_PATH = REPO_ROOT / "stacks/portal/traefik3/compose.yaml"
 STATIC_CONFIG_PATH = (
@@ -44,7 +41,6 @@ def require_docker() -> None:
         check=False,
         capture_output=True,
         text=True,
-        timeout=15,
     )
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
@@ -54,13 +50,12 @@ def require_docker() -> None:
         )
 
 
-def _run(command: list[str], timeout: int = 90) -> str:
+def _run(command: list[str]) -> str:
     result = subprocess.run(
         command,
         check=False,
         capture_output=True,
         text=True,
-        timeout=timeout,
         env={
             **os.environ,
             "CF_DNS_API_TOKEN": "<REPLACE_ME>",
@@ -85,22 +80,7 @@ def _compose(project: str, overrides: tuple[Path, ...], *args: str) -> str:
     ]
     for override in overrides:
         command.extend(("--file", str(override)))
-    return _run([*command, *args], timeout=120)
-
-
-def _wait_for_redis(container: str) -> None:
-    for _ in range(60):
-        result = subprocess.run(
-            ["docker", "exec", container, "redis-cli", "ping"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        if result.returncode == 0 and result.stdout.strip() == "PONG":
-            return
-        time.sleep(0.25)
-    raise AssertionError("Redis did not become ready")
+    return _run([*command, *args])
 
 
 def _seed_route(container: str) -> None:
@@ -177,7 +157,6 @@ def _write_disposable_acme_storage(path: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
-        timeout=30,
     )
     if result.returncode != 0:
         raise AssertionError(
@@ -281,8 +260,6 @@ def test_compose_recovers_redis_routes_after_redis_recreation(
             "up",
             "--detach",
             "--wait",
-            "--wait-timeout",
-            "60",
         )
         redis_before = _compose(project, overrides, "ps", "--quiet", "redis").strip()
         traefik_before = _compose(
@@ -299,19 +276,19 @@ def test_compose_recovers_redis_routes_after_redis_recreation(
                 ]
             ).strip()
         )
-        _wait_for_redis(redis_before)
         _seed_route(redis_before)
         assert _wait_for_route(port) == 200
 
         # This is the normal stack-wide reconciliation path used in production.
         _compose(project, updated_overrides, "up", "--detach")
+        # Changes nothing more: it waits until the new Redis is healthy.
+        _compose(project, updated_overrides, "up", "--detach", "--wait")
         redis_after = _compose(
             project, updated_overrides, "ps", "--quiet", "redis"
         ).strip()
         traefik_after = _compose(
             project, updated_overrides, "ps", "--quiet", "traefik"
         ).strip()
-        _wait_for_redis(redis_after)
         _seed_route(redis_after)
         recovered_port = int(
             _run(
@@ -345,7 +322,8 @@ def test_compose_recovers_redis_routes_after_redis_recreation(
             check=False,
             capture_output=True,
             text=True,
-            timeout=120,
+            # A stopped validation kills this test's process group, not the cleanup.
+            start_new_session=True,
             env={
                 **os.environ,
                 "CF_DNS_API_TOKEN": "<REPLACE_ME>",

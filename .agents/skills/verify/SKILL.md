@@ -109,7 +109,7 @@ rg "changed=|failed=|unreachable=" "$ev/check.log"
 
 Exit `0` (or `3`, a busy host deferred) and no `changed:` task other than `lxc_base_system : Update apt cache` means no drift. That task reports `changed` in check mode whenever the cache is stale, without refreshing it, so a host with no drift can still show `changed=2` from it alone. List the changed tasks with `grep -B3 '^changed:' "$ev/check.log" | grep TASK`. Any other changed task is what a real run would change: a finding, not something to fix here. It takes a few minutes and the shared lock.
 
-What `--check` still executes, audited from the roles: tasks marked `check_mode: false` run for real, and all of them only read the Proxmox host and the LXCs (`pct list`, `docker --version`, `grep` on the container config). The one write is on the control node. See [Gotchas](#gotchas). `--stack` narrows only stack sync and per-stack extras. Host-level roles (host config, packages, Docker and NVIDIA runtime, origin firewall) still run in check mode, so their drift shows too.
+What `--check` still executes, audited from the roles: tasks marked `check_mode: false` run for real, and all of them only read the Proxmox host and the LXCs (`pct list`, `docker --version`). The one write is on the control node. See [Gotchas](#gotchas). `--stack` narrows only stack sync and per-stack extras. Host-level roles (host config, packages, Docker and NVIDIA runtime, origin firewall) still run in check mode, so their drift shows too.
 
 ## Gotchas
 
