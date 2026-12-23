@@ -58,7 +58,7 @@
           | selectattr('isdir')
           | map(attribute='path')
           | map('relpath', lxc_docker_environment_internal.stacks_source)
-          | reject('search', '^\\.|/')
+          | reject('search', '^\.|/')
           | list
         )
         | unique
@@ -97,7 +97,10 @@
       - stack_filter in _stack_sync_known_stacks
     fail_msg: >-
       stack_filter '{{ stack_filter }}' not found in {{ lxc_docker_environment_internal.stacks_source }}.
-      Known stacks: {{ _stack_sync_known_stacks | join(', ') }}
+      {{
+        'Known stacks: ' ~ _stack_sync_known_stacks | join(', ') if _stack_sync_source_dir.stat.exists
+        else 'That folder does not exist.'
+      }}
   when: stack_filter | default(none) is not none
 
 # The only place that decides which stacks this run touches. Files follow their

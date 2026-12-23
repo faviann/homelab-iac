@@ -70,7 +70,7 @@
       {%- endfor -%}
       {%- for entry in [compose.get('x-managed-files')] | select('sequence') | reject('string') | reject('mapping') | flatten(1)
         if entry is mapping and entry.path is defined -%}
-      {%- set path = entry.path | regex_replace('^\./', source.target_dir ~ '/') -%}
+      {%- set path = source.target_dir ~ entry.path[1:] if entry.path.startswith('./') else entry.path -%}
       {%- set _ = managed.setdefault(path, {
         'path': path,
         'parent': path | dirname,

@@ -157,6 +157,7 @@ def test_reject_then_check_then_apply_then_apply_again(tmp_path: Path) -> None:
         "myapp/compose.yaml": MYAPP_COMPOSE,
         "myapp/config.ini": "new",
         "myapp/__pycache__/app.pyc": "ignored",
+        ".parked/compose.yaml": "services: {}\n",
     })
     (host.source / "komf/app/scripts/undeclared.conf").chmod(0o600)
     subprocess.run(["git", "init", "-q", str(tmp_path / "stacks")], check=True)
@@ -230,7 +231,7 @@ def test_reject_then_check_then_apply_then_apply_again(tmp_path: Path) -> None:
     assert snapshot(host.stacks / "myapp") == {
         "compose.yaml": (0o644, MYAPP_COMPOSE), "config.ini": (0o644, "new"),
     }
-    assert not (host.stacks / "stale-app").exists()
+    assert {path.name for path in host.stacks.iterdir()} == {"komf", "myapp"}
     [quarantined] = (host.shared / "stale-stacks").iterdir()
     assert re.fullmatch(r"stale-app-\d{8}T\d{6}", quarantined.name)
     assert (quarantined / "compose.yaml").read_text() == "services: {old: {image: old}}\n"
