@@ -22,6 +22,8 @@ PREFERRED_BASE_URLS = [
 DESCRIPTION_LABEL = "Managed from ServerManagementScripts"
 WORKER_TASK_ATTEMPTS = 30
 WORKER_TASK_RETRY_DELAY_SECONDS = 10
+APPLY_TIMEOUT_SECONDS = 300
+APPLY_POLL_SECONDS = 2
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BLUEPRINT_ROOT = REPO_ROOT / "stacks" / "auth" / "auth" / "appdata" / "authentik" / "blueprints"
 FLOW_ROOT = BLUEPRINT_ROOT / "20-flows"
@@ -1022,62 +1024,47 @@ def create_instance(client: AuthentikClient, payload: dict[str, Any]) -> dict[st
     return request_worker_json(client, "POST", "/api/v3/managed/blueprints/", payload=payload)
 
 
-def apply_instance(client: AuthentikClient, instance_pk: str) -> None:
-    client.request_json("POST", f"/api/v3/managed/blueprints/{instance_pk}/apply/")
+def instance_task_states(client: AuthentikClient, instance_pk: str) -> dict[str, str]:
+    """The newest worker tasks of one instance, by message ID."""
+    tasks = client.get_paginated(f"/api/v3/tasks/tasks/?rel_obj_id={instance_pk}")
+    return {task["message_id"]: task["state"] for task in tasks}
 
 
-
-
-def wait_for_instance(
-    client: AuthentikClient,
-    instance_pk: str,
-    instance_name: str,
-    previous_last_applied: str | None,
-    previous_last_applied_hash: str | None,
-    expected_hash: str | None,
-) -> dict[str, Any]:
-    deadline = time.time() + 120
-    instance: dict[str, Any] | None = None
-    while time.time() < deadline:
-        instance = client.request_json("GET", f"/api/v3/managed/blueprints/{instance_pk}/")
-        status = instance.get("status")
-        if status == "error":
-            message = (
-                f"Blueprint instance {instance['name']} entered error state with "
-                f"expected hash {expected_hash!r}, observed hash "
-                f"{instance.get('last_applied_hash')!r}"
-            )
-            api_detail = instance.get("detail")
-            if api_detail:
-                message += f": {api_detail}"
-            raise RuntimeError(message)
-        if status == "successful" and instance.get("last_applied") != previous_last_applied:
-            observed_hash = instance.get("last_applied_hash")
-            if expected_hash is not None and observed_hash != expected_hash:
-                message = (
-                    f"Blueprint instance {instance['name']} reported successful with "
-                    f"expected hash {expected_hash!r}, observed hash {observed_hash!r}"
-                )
-                api_detail = instance.get("detail")
-                if api_detail:
-                    message += f": {api_detail}"
-                raise RuntimeError(message)
-            return instance
-        time.sleep(2)
-    if instance is None:
+def require_applied(instance: dict[str, Any], expected_hash: str | None, context: str) -> None:
+    status, observed_hash = instance.get("status"), instance.get("last_applied_hash")
+    if status != "successful" or expected_hash not in (None, observed_hash):
         raise RuntimeError(
-            f"Timed out waiting for blueprint instance {instance_name} to finish with "
-            f"expected hash {expected_hash!r}, observed hash {previous_last_applied_hash!r}"
+            f"Blueprint instance {instance['name']} has status {status!r} {context}, with "
+            f"expected hash {expected_hash!r}, observed hash {observed_hash!r}. "
+            "Its tasks in Authentik's blueprint list say why."
         )
-    message = (
-        f"Timed out waiting for blueprint instance {instance['name']} to finish with "
-        f"expected hash {expected_hash!r}, observed hash "
-        f"{instance.get('last_applied_hash')!r}"
+
+
+def apply_instance(
+    client: AuthentikClient, instance: dict[str, Any], expected_hash: str | None
+) -> dict[str, Any]:
+    """Apply one blueprint and return the instance as that apply left it.
+
+    Authentik only queues the apply, so the instance still shows an earlier result.
+    A new last_applied proves nothing either: Authentik's file watcher queues applies
+    of its own when a deploy writes the files, in any order. So follow the task.
+    """
+    instance_url = f"/api/v3/managed/blueprints/{instance['pk']}/"
+    earlier = instance_task_states(client, instance["pk"])
+    client.request_json("POST", f"{instance_url}apply/")
+    for _ in range(APPLY_TIMEOUT_SECONDS // APPLY_POLL_SECONDS):
+        states = instance_task_states(client, instance["pk"])
+        queued = {states[task] for task in states.keys() - earlier.keys()}
+        if queued == {"done"}:
+            applied = client.request_json("GET", instance_url)
+            require_applied(applied, expected_hash, "after its apply")
+            return applied
+        time.sleep(APPLY_POLL_SECONDS)
+    raise RuntimeError(
+        f"Authentik did not finish within {APPLY_TIMEOUT_SECONDS} seconds the apply of "
+        f"blueprint instance {instance['name']}: {', '.join(sorted(queued)) or 'no task listed'}. "
+        "Its tasks in Authentik's blueprint list say why."
     )
-    api_detail = instance.get("detail")
-    if api_detail:
-        message += f": {api_detail}"
-    raise RuntimeError(message)
 
 
 def reconcile_blueprint_instances(client: AuthentikClient, flow_slugs: list[str]) -> dict[str, Any]:
@@ -1134,17 +1121,7 @@ def reconcile_blueprint_instances(client: AuthentikClient, flow_slugs: list[str]
                 )
 
         if needs_apply:
-            previous_last_applied = instance.get("last_applied")
-            previous_last_applied_hash = instance.get("last_applied_hash")
-            apply_instance(client, instance["pk"])
-            instance = wait_for_instance(
-                client,
-                instance["pk"],
-                instance["name"],
-                previous_last_applied,
-                previous_last_applied_hash,
-                available_hash,
-            )
+            instance = apply_instance(client, instance, available_hash)
             changed = True
             action_parts.append("applied")
 
@@ -1171,36 +1148,7 @@ def reconcile_blueprint_instances(client: AuthentikClient, flow_slugs: list[str]
             "Repo-managed blueprint instances missing after reconcile: " + ", ".join(missing_names)
         )
     for instance in repo_instances:
-        expected_hash = expected_hashes_by_name.get(instance["name"])
-        observed_hash = instance.get("last_applied_hash")
-        if expected_hash is not None and instance.get("status") == "error":
-            message = (
-                f"Blueprint instance {instance['name']} entered error state during final verification with "
-                f"expected hash {expected_hash!r}, observed hash {observed_hash!r}"
-            )
-            api_detail = instance.get("detail")
-            if api_detail:
-                message += f": {api_detail}"
-            raise RuntimeError(message)
-        if (
-            expected_hash is not None
-            and instance.get("status") == "successful"
-            and observed_hash != expected_hash
-        ):
-            message = (
-                f"Blueprint instance {instance['name']} reported successful in final verification with "
-                f"expected hash {expected_hash!r}, observed hash {observed_hash!r}"
-            )
-            api_detail = instance.get("detail")
-            if api_detail:
-                message += f": {api_detail}"
-            raise RuntimeError(message)
-    failures = [item for item in repo_instances if item.get("status") != "successful"]
-    if failures:
-        raise RuntimeError(
-            "Repo-managed blueprint instances did not all succeed: "
-            + ", ".join(f"{item['name']}={item['status']}" for item in failures)
-        )
+        require_applied(instance, expected_hashes_by_name.get(instance["name"]), "in the final check")
     return {
         "changed": changed,
         "applied": applied,

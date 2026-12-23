@@ -32,6 +32,13 @@ def load_script():
 
 
 class FakeBlueprintClient:
+    """Queues an apply as Authentik does: the request returns at once, and the task
+    runs only after the tasks have been listed ``polls_while_queued`` more times.
+
+    Sleeping is faked too, so the client and the fake sleep end a loop that never finishes."""
+
+    REQUEST_LIMIT = 1000
+
     def __init__(
         self,
         *,
@@ -39,24 +46,52 @@ class FakeBlueprintClient:
         instances: list[dict[str, Any]],
         post_apply_updates: dict[str, Any] | None = None,
         final_snapshot_updates: dict[str, Any] | None = None,
+        polls_while_queued: int = 1,
     ):
         self.available = available
         self.instances = instances
         self.post_apply_updates = post_apply_updates
         self.final_snapshot_updates = final_snapshot_updates
+        self.polls_while_queued = polls_while_queued
+        # The file watcher's own apply, which failed before this run.
+        self.tasks = [{"message_id": "earlier", "state": "rejected", "rel_obj_id": item["pk"]} for item in instances]
+        self.while_queued: Any = lambda: None
         self.instance_list_requests = 0
         self.created: list[dict[str, Any]] = []
         self.updated: list[tuple[str, dict[str, Any]]] = []
         self.applied: list[str] = []
         self.requested: list[tuple[str, str, dict[str, Any] | None]] = []
 
+    def record(self, method: str, path: str, payload: dict[str, Any] | None = None) -> None:
+        self.requested.append((method, path, payload))
+        if len(self.requested) > self.REQUEST_LIMIT:
+            raise AssertionError(f"The sync never stops asking: {method} {path}")
+
     def get_paginated(self, path: str) -> list[dict[str, Any]]:
+        self.record("GET", path)
         if path == "/api/v3/managed/blueprints/?page_size=200":
             self.instance_list_requests += 1
             if self.instance_list_requests == 2 and self.final_snapshot_updates is not None:
                 self.instances[0].update(self.final_snapshot_updates)
-            return list(self.instances)
+            return [dict(item) for item in self.instances]
+        if path.startswith("/api/v3/tasks/tasks/?rel_obj_id="):
+            pk = path.removeprefix("/api/v3/tasks/tasks/?rel_obj_id=").partition("&")[0]
+            tasks = [task for task in self.tasks if task["rel_obj_id"] == pk]
+            for task in tasks:
+                if task["state"] == "queued":
+                    task["polls_left"] -= 1
+                    self.while_queued()
+                    if task["polls_left"] < 0:
+                        self.run(task)
+            return [dict(task) for task in tasks]
         raise AssertionError(f"Unexpected paginated path: {path}")
+
+    def run(self, task: dict[str, Any]) -> None:
+        task["state"] = "done"
+        instance = next(item for item in self.instances if item["pk"] == task["rel_obj_id"])
+        available = next(item for item in self.available if item["path"] == instance["path"])
+        instance.update(status="successful", last_applied="later", last_applied_hash=available.get("hash"))
+        instance.update(self.post_apply_updates or {})
 
     def request_json(
         self,
@@ -65,7 +100,7 @@ class FakeBlueprintClient:
         *,
         payload: dict[str, Any] | None = None,
     ) -> Any:
-        self.requested.append((method, path_or_url, payload))
+        self.record(method, path_or_url, payload)
         if method == "GET" and path_or_url == "/api/v3/managed/blueprints/available/":
             return list(self.available)
         if method == "POST" and path_or_url == "/api/v3/managed/blueprints/":
@@ -90,17 +125,14 @@ class FakeBlueprintClient:
         if method == "POST" and path_or_url.endswith("/apply/"):
             pk = path_or_url.removeprefix("/api/v3/managed/blueprints/").removesuffix("/apply/")
             self.applied.append(pk)
-            instance = next(item for item in self.instances if item["pk"] == pk)
-            available = next(item for item in self.available if item["path"] == instance["path"])
-            instance["status"] = "successful"
-            instance["last_applied"] = "later"
-            instance["last_applied_hash"] = available.get("hash")
-            if self.post_apply_updates is not None:
-                instance.update(self.post_apply_updates)
-            return {}
+            self.tasks.append({
+                "message_id": f"apply-{len(self.applied)}", "state": "queued", "rel_obj_id": pk,
+                "polls_left": self.polls_while_queued,
+            })
+            return dict(next(item for item in self.instances if item["pk"] == pk))
         if method == "GET" and path_or_url.startswith("/api/v3/managed/blueprints/"):
             pk = path_or_url.removeprefix("/api/v3/managed/blueprints/").removesuffix("/")
-            return next(item for item in self.instances if item["pk"] == pk)
+            return dict(next(item for item in self.instances if item["pk"] == pk))
         raise AssertionError(f"Unexpected request: {method} {path_or_url}")
 
 
@@ -136,6 +168,9 @@ class AuthentikBlueprintIdempotencyTests(unittest.TestCase):
     def setUp(self):
         self.original_plan = self.mod.blueprint_plan
         self.mod.blueprint_plan = lambda flow_slugs: [("repo-auth-groups", "10-groups.yaml")]
+        sleep = mock.patch.object(self.mod.time, "sleep", side_effect=[None] * 1000)
+        self.sleep = sleep.start()
+        self.addCleanup(sleep.stop)
 
     def tearDown(self):
         self.mod.blueprint_plan = self.original_plan
@@ -171,24 +206,21 @@ class AuthentikBlueprintIdempotencyTests(unittest.TestCase):
                         {"path": "custom/20-roles.yaml", "hash": "roles-hash"},
                     ],
                     instances=[groups_instance(last_applied_hash="stale-hash")],
-                    post_apply_updates={
-                        "last_applied_hash": observed_hash,
-                        "detail": "apply result was not persisted",
-                    },
+                    post_apply_updates={"last_applied_hash": observed_hash},
                 )
 
                 with self.assertRaisesRegex(
                     RuntimeError,
-                    f"repo-auth-groups.*expected-hash.*{re.escape(repr(observed_hash))}"
-                    ".*apply result was not persisted",
+                    f"repo-auth-groups.*expected-hash.*{re.escape(repr(observed_hash))}",
                 ):
                     self.mod.reconcile_blueprint_instances(client, [])
                 self.assertEqual(client.applied, ["instance-pk"])
 
     def test_final_reobservation_rejects_contradictory_evidence(self):
         for final_snapshot in (
-            {"last_applied_hash": "stale-final-hash", "detail": "final snapshot did not retain the applied hash"},
-            {"status": "error", "last_applied_hash": "stale-final-hash", "detail": "final validation failed"},
+            {"last_applied_hash": "stale-final-hash"},
+            {"status": "error", "last_applied_hash": "stale-final-hash"},
+            {"status": "error"},
         ):
             with self.subTest(status=final_snapshot.get("status", "successful")):
                 client = groups_client(
@@ -199,71 +231,58 @@ class AuthentikBlueprintIdempotencyTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(
                     RuntimeError,
-                    f"repo-auth-groups.*expected-hash.*stale-final-hash.*{final_snapshot['detail']}",
+                    "repo-auth-groups.*{}.*expected-hash.*{}".format(
+                        final_snapshot.get("status", "successful"),
+                        final_snapshot.get("last_applied_hash", "expected-hash"),
+                    ),
                 ):
                     self.mod.reconcile_blueprint_instances(client, [])
 
-    def test_apply_error_includes_hashes_and_api_detail(self):
+    def test_a_failed_apply_reports_the_status_and_both_hashes(self):
         client = groups_client(
             "expected-hash",
             groups_instance(last_applied_hash="stale-hash"),
-            post_apply_updates={
-                "status": "error",
-                "last_applied_hash": "stale-hash",
-                "detail": "validation failed",
-            },
+            post_apply_updates={"status": "error", "last_applied_hash": "stale-hash"},
         )
 
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "repo-auth-groups.*expected-hash.*stale-hash.*validation failed",
-        ):
+        with self.assertRaisesRegex(RuntimeError, "repo-auth-groups.*error.*expected-hash.*stale-hash"):
             self.mod.reconcile_blueprint_instances(client, [])
 
-    def test_apply_timeout_includes_instance_and_hashes(self):
+    def test_the_result_of_an_earlier_apply_is_not_read_as_this_one(self):
+        """While the apply is queued, the instance still shows the last result."""
         client = groups_client(
-            "expected-hash",
-            groups_instance(last_applied_hash="stale-hash"),
-            post_apply_updates={
-                "status": "pending",
-                "last_applied_hash": "stale-hash",
-            },
+            "new", groups_instance(status="error", last_applied_hash="old"), polls_while_queued=3
         )
-        original_time = self.mod.time.time
-        original_sleep = self.mod.time.sleep
-        clock = iter([0, 0, 121])
-        self.mod.time.time = lambda: next(clock)
-        self.mod.time.sleep = lambda _seconds: None
 
-        try:
-            with self.assertRaisesRegex(
-                RuntimeError,
-                "repo-auth-groups.*expected-hash.*stale-hash",
-            ):
-                self.mod.reconcile_blueprint_instances(client, [])
-        finally:
-            self.mod.time.time = original_time
-            self.mod.time.sleep = original_sleep
+        result = self.mod.reconcile_blueprint_instances(client, [])
 
-    def test_apply_timeout_before_first_get_uses_pre_apply_diagnostics(self):
-        client = groups_client("expected-hash", groups_instance(last_applied_hash="stale-pre-apply-hash"))
-        original_time = self.mod.time.time
-        clock = iter([0, 121])
-        self.mod.time.time = lambda: next(clock)
+        self.assertEqual(result["applied"][0]["status"], "successful")
+        self.assertEqual(client.applied, ["instance-pk"])
 
-        try:
-            with self.assertRaisesRegex(
-                RuntimeError,
-                "repo-auth-groups.*expected-hash.*stale-pre-apply-hash",
-            ):
-                self.mod.reconcile_blueprint_instances(client, [])
-        finally:
-            self.mod.time.time = original_time
+    def test_the_file_watchers_own_apply_is_not_read_as_this_one(self):
+        """It runs in any order, so it can fail on what an earlier plan entry adds."""
+        client = groups_client("new", groups_instance(last_applied_hash="old"), polls_while_queued=3)
 
-        self.assertNotIn(
-            ("GET", "/api/v3/managed/blueprints/instance-pk/", None),
-            client.requested,
+        def watcher_fails_first():
+            client.while_queued = lambda: None
+            client.tasks.append({"message_id": "watcher", "state": "done", "rel_obj_id": "instance-pk"})
+            client.instances[0].update(status="error", last_applied="watcher")
+
+        client.while_queued = watcher_fails_first
+
+        result = self.mod.reconcile_blueprint_instances(client, [])
+
+        self.assertEqual(result["applied"][0]["status"], "successful")
+
+    def test_a_worker_that_never_applies_stops_the_sync_after_five_minutes(self):
+        client = groups_client(
+            "expected-hash", groups_instance(last_applied_hash="stale-hash"), polls_while_queued=10**6
         )
+
+        with self.assertRaisesRegex(RuntimeError, "300 seconds.*repo-auth-groups.*queued"):
+            self.mod.reconcile_blueprint_instances(client, [])
+
+        self.assertEqual(sum(call.args[0] for call in self.sleep.call_args_list), 300)
 
     def test_metadata_mismatch_updates_applies_and_reports_changed(self):
         client = groups_client("abc", groups_instance(enabled=False))
