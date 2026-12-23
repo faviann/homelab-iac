@@ -6,7 +6,7 @@ entry. That let any container on the bridge impersonate another host and
 receive what the lifecycle pushes there, nightly and unattended. Control nodes
 now check every fleet host key strictly. Before a run first connects to a
 container, it reads the container's host public keys through Proxmox
-(`pct exec` by VMID) and writes them to a fleet `known_hosts`. It reads them
+(`pct exec` by VMID) and writes them to that guest's own `known_hosts` file. It reads them
 again after a create or rebuild. Specified in #552.
 
 ## Why
