@@ -3,21 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 import tempfile
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import NoReturn
 
+from scripts.live_command import Parser, add_limit, required_value
 from scripts.live_execution import hostname, refuse, run_live_playbook
+from scripts.live_operations import OPERATIONS, LiveOperation
 
-# operation: (playbook, proxmox_lifecycle_intent)
-OPERATIONS = {
-    "full": ("site.yml", "full"),
-    "provision": ("playbooks/provision-lxcs.yml", "provision_only"),
-    "configure": ("playbooks/configure-lxcs.yml", "configure_only"),
-}
 # The ansible-playbook options that may follow `--`. Any option missing here is
 # refused, so target selection, lifecycle intent, and check mode stay with the
 # wrapper. Ansible parses with argparse too, so both read a line the same way.
@@ -53,20 +48,6 @@ PASSTHROUGH_FLAGS = (
 WRAPPER_OWNED_VARIABLES = ("proxmox_skip_self", "lxc_busy_check_override")
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
-        # argparse quotes the rejected argument, which can hold a secret.
-        if not re.fullmatch(r"argument [-\w/, ]+: (expected one argument|requires a value)", message):
-            message = "unknown or misplaced argument"
-        refuse(2, f"{self.prog}: {message}\nTry './run.sh --help' for usage.")
-
-
-def required_value(value: str) -> str:
-    if not value or value.startswith("-"):
-        raise argparse.ArgumentTypeError("requires a value")
-    return value
-
-
 def command_parser() -> Parser:
     parser = Parser(
         prog="run.sh",
@@ -74,13 +55,10 @@ def command_parser() -> Parser:
         allow_abbrev=False,
     )
     parser.add_argument(
-        "operation", nargs="?", choices=OPERATIONS, default="full",
+        "operation", nargs="?", choices=OPERATIONS["run.sh"], default="full",
         help="full lifecycle (default), provision only, or configure only",
     )
-    parser.add_argument(
-        "--limit", type=required_value, metavar="<targets>",
-        help="select hosts with Ansible limit grammar",
-    )
+    add_limit(parser)
     parser.add_argument("--check", action="store_true", help="run in check mode")
     parser.add_argument(
         "--stack", type=required_value, metavar="<name>", help="configure only the named stack"
@@ -101,7 +79,7 @@ def command_parser() -> Parser:
 
 
 def passthrough_parser() -> Parser:
-    parser = Parser(prog="run.sh: after --", add_help=False)
+    parser = Parser(prog="run.sh after --", add_help=False)
     for names in PASSTHROUGH_VALUE_OPTIONS:
         parser.add_argument(*names)
     for names in PASSTHROUGH_FLAGS:
@@ -117,7 +95,10 @@ def check_passthrough(passthrough: Sequence[str]) -> None:
 
 
 def playbook_arguments(
-    options: argparse.Namespace, passthrough: Sequence[str], deferral_file: str
+    operation: LiveOperation,
+    options: argparse.Namespace,
+    passthrough: Sequence[str],
+    deferral_file: str,
 ) -> list[str]:
     limit = hostname() if options.include_controller else options.limit
     arguments = ["-" + "v" * options.verbosity] if options.verbosity else []
@@ -128,8 +109,8 @@ def playbook_arguments(
         arguments.append("--check")
     # After passthrough, so these win over any passthrough -e.
     arguments += [
-        "-e", f"prerequisite_target_pattern={limit or 'localhost'}",
-        "-e", f"proxmox_lifecycle_intent={OPERATIONS[options.operation][1]}",
+        "-e", f"prerequisite_target_pattern={limit or operation.default_target}",
+        *operation.arguments,
         "-e", f"proxmox_skip_self={str(not options.include_controller).lower()}",
     ]
     if options.stack:
@@ -155,15 +136,17 @@ def main(argv: Sequence[str]) -> int:
         )
     check_passthrough(passthrough)
 
+    operation = OPERATIONS["run.sh"][options.operation]
+    if options.check:
+        operation = replace(operation, lock_class="shared")
     with tempfile.TemporaryDirectory(prefix="homelab-run-") as temporary:
         # The playbook writes one line here per busy-check deferral.
         deferral_file = Path(temporary) / "deferrals"
         deferral_file.touch()
         status = run_live_playbook(
             "run.sh",
-            "shared" if options.check else "exclusive",
-            OPERATIONS[options.operation][0],
-            playbook_arguments(options, passthrough, str(deferral_file)),
+            operation,
+            playbook_arguments(operation, options, passthrough, str(deferral_file)),
         )
         deferrals = deferral_file.read_text(encoding="utf-8")
     if status:

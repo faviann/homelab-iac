@@ -172,6 +172,9 @@ no supported command executes targets concurrently.
 requirement, or operator purpose. Related work goes into an existing command
 as an operation or option.
 
+**A live operation** is one row in `scripts/live_operations.py`. The row holds
+its playbook, lock class, options, and what it consumes.
+
 **The internal-call rule.** A script may call `uv run --locked <tool>` directly
 if and only if that call contacts no managed host. Anything that contacts a
 managed host goes through `scripts/live_execution.py`, which owns the lock,

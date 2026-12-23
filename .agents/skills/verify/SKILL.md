@@ -146,4 +146,4 @@ ls -l "$ev" && grep -h '"msg": "\(PASS\|FAIL\)' "$ev"/*.log | wc -l
 
 - A feature file no longer matches what the service serves: update the file in the same change that proved it, or report it.
 - A new user-facing service: add a feature file and an index line in [features/README.md](features/README.md).
-- `./inspect.sh probe` lives in `inspect.sh` and `playbooks/service-probe.yml`. `./inspect.sh journey` lives in `inspect.sh`, `playbooks/service-journey.yml`, and `scripts/journey_walker.py`. `./validate.sh` covers their grammar, routing, and the journey's line format and redaction.
+- `./inspect.sh probe` lives in `scripts/live_operations.py` and `playbooks/service-probe.yml`. `./inspect.sh journey` lives in `scripts/live_operations.py`, `playbooks/service-journey.yml`, and `scripts/journey_walker.py`. `./validate.sh` covers their grammar, routing, and the journey's line format and redaction.
