@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import yaml
+
 from ansible_test_helper import ansible_playbook_command
 from bitwarden_release_boundary import bitwarden_release_boundary
 
@@ -50,12 +52,18 @@ def test_workstation_baseline_normal_run() -> None:
     assert success.returncode == 0, success_output
 
 
-def test_workstation_baseline_rejects_bitwarden_archive_digest_mismatch() -> None:
-    with tempfile.TemporaryDirectory(prefix="workstation-baseline-digest-") as temp_root:
-        mismatch = run_playbook(SUCCESS_PLAYBOOK, temp_root, digest_matches=False)
+def test_bitwarden_cli_rejects_archive_digest_mismatch(tmp_path: Path) -> None:
+    binary = tmp_path / "bw"
+    playbook = tmp_path / "playbook.yml"
+    playbook.write_text(yaml.safe_dump([{
+        "hosts": "localhost", "connection": "local", "gather_facts": False,
+        "vars": {"bitwarden_cli_bin_path": str(binary)},
+        "roles": ["config/bitwarden_cli"],
+    }]), encoding="utf-8")
+    mismatch = run_playbook(playbook, str(tmp_path), digest_matches=False)
 
     mismatch_output = f"{mismatch.stdout}\n{mismatch.stderr}"
     assert mismatch.returncode != 0, mismatch_output
-    assert "Download Bitwarden CLI archive" in mismatch_output, mismatch_output
     assert "The checksum for" in mismatch_output, mismatch_output
     assert "did not match" in mismatch_output, mismatch_output
+    assert not binary.exists()

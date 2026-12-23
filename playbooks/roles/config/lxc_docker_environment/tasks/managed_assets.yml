@@ -69,7 +69,7 @@
 
 - name: Render Docker agents override environment file
   ansible.builtin.template:
-    src: "{{ lxc_docker_environment_role_path | default(role_path) }}/templates/files/docker-agents/.env.j2"
+    src: files/docker-agents/.env.j2
     dest: "{{ lxc_docker_environment_internal.docker_agents_stack_dir }}/.env"
     owner: "{{ lxc_docker_environment_internal.shared_owner }}"
     group: "{{ lxc_docker_environment_internal.shared_group }}"
@@ -96,7 +96,7 @@
 
 - name: Render Docker agents base compose template
   ansible.builtin.template:
-    src: "{{ lxc_docker_environment_role_path | default(role_path) }}/templates/files/docker-agents/compose.yml.j2"
+    src: files/docker-agents/compose.yml.j2
     dest: "{{ lxc_docker_environment_internal.docker_agents_stack_dir }}/compose.yml"
     owner: "{{ lxc_docker_environment_internal.shared_owner }}"
     group: "{{ lxc_docker_environment_internal.shared_group }}"
@@ -106,7 +106,7 @@
 
 - name: Render Docker agents override compose template
   ansible.builtin.template:
-    src: "{{ lxc_docker_environment_role_path | default(role_path) }}/templates/files/docker-agents/compose.override.yaml.j2"
+    src: files/docker-agents/compose.override.yaml.j2
     dest: "{{ lxc_docker_environment_internal.docker_agents_stack_dir }}/compose.override.yaml"
     owner: "{{ lxc_docker_environment_internal.shared_owner }}"
     group: "{{ lxc_docker_environment_internal.shared_group }}"
@@ -122,27 +122,6 @@
     state: absent
   when: docker_agents_enabled | default(false) and not (traefik_kop_enabled | default(false))
   register: _managed_assets_docker_agents_override_removal
-
-- name: Check whether Docker agents static assets exist on the control node
-  ansible.builtin.stat:
-    path: "{{ lxc_docker_environment_role_path | default(role_path) }}/templates/files/stacks/docker-agents"
-  register: _docker_agents_static_assets
-  delegate_to: localhost
-  become: false
-  when: docker_agents_enabled | default(false)
-
-- name: Copy Docker agents stack assets to shared directory
-  ansible.builtin.copy:
-    src: "{{ lxc_docker_environment_role_path | default(role_path) }}/templates/files/stacks/docker-agents/"
-    dest: "{{ lxc_docker_environment_internal.docker_agents_stack_dir }}/"
-    owner: "{{ lxc_docker_environment_internal.shared_owner }}"
-    group: "{{ lxc_docker_environment_internal.shared_group }}"
-    mode: "0644"
-    directory_mode: "0755"
-  when:
-    - docker_agents_enabled | default(false)
-    - _docker_agents_static_assets.stat.exists | default(false)
-  register: _copy_docker_agents_assets_result
 
 # Ownership-only normalization of the existing bind-mount root; the mount's
 # mode is owned by host provisioning and must not be reset here.
@@ -174,7 +153,6 @@
           + ([_template_docker_agents_compose_result] if _template_docker_agents_compose_result is defined else [])
           + ([_template_docker_agents_override_result] if _template_docker_agents_override_result is defined else [])
           + ([_managed_assets_docker_agents_override_removal] if _managed_assets_docker_agents_override_removal is defined else [])
-          + ([_copy_docker_agents_assets_result] if _copy_docker_agents_assets_result is defined else [])
           + ([_managed_assets_ownership_normalization] if _managed_assets_ownership_normalization is defined else [])
           + ([_managed_assets_stacks_dir] if _managed_assets_stacks_dir is defined else [])
         }}

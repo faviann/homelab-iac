@@ -101,6 +101,20 @@ class WorkstationBaselineRoleTests(unittest.TestCase):
             when_text = str(when_value)
         self.assertIn("workstation_enabled | default(false)", when_text)
 
+    def test_lifecycle_configures_login_keys_on_every_lxc(self) -> None:
+        # The lifecycle regressions stub this role, so nothing else notices when
+        # its only include goes missing or becomes conditional.
+        tasks = flatten_tasks(
+            load_yaml(REPO_ROOT / "playbooks/roles/provisioning/proxmox_lxc_lifecycle/tasks/configure.yml")
+        )
+        includes = [
+            task for task in tasks
+            if task.get("ansible.builtin.include_role", {}).get("name") == "config/lxc_github_keys"
+        ]
+
+        self.assertEqual(len(includes), 1)
+        self.assertNotIn("when", includes[0])
+
     def test_role_wires_every_workstation_capability(self) -> None:
         # The normal baseline regression disables packages, chezmoi, Nix and
         # lingering, so this is the only check that main.yml still wires them.
@@ -111,7 +125,6 @@ class WorkstationBaselineRoleTests(unittest.TestCase):
             "Install workstation baseline packages",
             "Configure origin firewall",
             "Configure workstation persistent home mounts",
-            "Configure GitHub SSH keys",
             "Install chezmoi",
             "Install Bitwarden CLI",
             "Install Determinate Nix",

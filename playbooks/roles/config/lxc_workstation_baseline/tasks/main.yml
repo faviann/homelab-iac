@@ -60,10 +60,6 @@
   ansible.builtin.include_tasks: persistent_home.yml
   when: workstation_persistent_home_enabled | bool
 
-- name: Configure GitHub SSH keys
-  ansible.builtin.include_role:
-    name: config/lxc_github_keys
-
 - name: Install chezmoi
   ansible.builtin.shell:
     cmd: sh -c "$(curl -fsLS get.chezmoi.io)" -- -b /usr/local/bin
