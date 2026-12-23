@@ -129,10 +129,14 @@ all:
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: planned
+          lifecycle_expected_outcome: ensured
           lifecycle_expected_before_runtime: running
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_events: []
+          lifecycle_expected_events:
+            - api_reconciliation
+            - host_reconciliation
+            - runtime_refresh
+            - access_restoration
         provision_stopped:
           lifecycle_vmid: 4414
           proxmox_lifecycle_intent: provision_only
@@ -238,6 +242,7 @@ all:
         full_create:
         full_running:
         full_stopped:
+        provision_existing:
         provision_stopped:
         provision_absent:
         configure_running:

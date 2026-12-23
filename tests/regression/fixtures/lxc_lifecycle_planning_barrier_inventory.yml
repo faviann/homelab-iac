@@ -52,8 +52,19 @@ all:
           proxmox_lxc:
             vmid: 7102
             hostname: barrier-invalid
+        # Every capability is on, so in check mode any one that contacts this
+        # absent guest fails the run.
         barrier_absent:
           proxmox_lifecycle_intent: full
+          docker_enabled: true
+          docker_agents_enabled: false
+          gpu_enabled: true
+          browser_device_enabled: true
+          workstation_enabled: true
+          proxmox_lxc_capability_defaults:
+            features:
+              - nesting=1
+              - keyctl=1
           proxmox_lxc:
             vmid: 7103
             hostname: barrier-absent

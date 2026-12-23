@@ -71,6 +71,8 @@ def run_planning() -> bool:
                 "proxmox_api_user": DUMMY_API_USER,
                 "proxmox_api_token_id": DUMMY_API_TOKEN_ID,
                 "proxmox_api_token_secret": DUMMY_API_TOKEN_SECRET,
+                # The listing must cover every node, so this must not reach it.
+                "proxmox_default_node": "pve-a",
                 "proxmox_verify_ssl": False,
                 "fleet_failing_observation": str(observations["failing"]),
             }
