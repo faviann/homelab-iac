@@ -1,45 +1,33 @@
 ---
-# Each host carries protected stacks (busy_check_fixture_stacks entries with a
-# check) and one ordinary stack, plain. busy_check_fixture_files adds repo
-# files after those are written. busy_check_expected_deferrals lists the
-# deferral-file lines the host must add after busy_check_earlier_deferral, the
-# line an earlier host left. Each host has a deferral file of its own because
+# busy_check_fixture_stacks maps each stack in the host's repo source to the
+# top-level keys its compose.yaml has beside services. busy_check_expected_deferrals
+# lists the deferral-file lines the host must add after busy_check_earlier_deferral,
+# the line an earlier host left. Each host has a deferral file of its own because
 # hosts run in parallel here. A host-level probe touches <host>.probed in the
 # state directory before it answers.
 all:
-  vars:
-    proxmox_api_host: localhost
-    proxmox_api_user: fixture@pam
-    proxmox_api_token_id: fixture
-    proxmox_api_token_secret: "controlled-api-token"
-    proxmox_verify_ssl: false
-    proxmox_validate_pct: false
   children:
     lxcs:
       vars:
         ansible_connection: local
-        # No host here is named after the stub hostname, so none is skipped.
-        # Turning the skip off includes a control node, which defers it.
         proxmox_skip_self: true
         proxmox_lxc_controller_pubkey_enabled: false
         proxmox_lxc_host_config_enabled: true
         proxmox_lxc_host_config_become: false
-        proxmox_lxc_host_config_path_root: "{{ lifecycle_test_state_dir }}"
         proxmox_pct_delegate_host: localhost
         proxmox_api_delegate_host: localhost
         proxmox_default_storage: local-lvm
         proxmox_default_bind_mounts: {}
         proxmox_default_idmap: []
-        proxmox_lxc_disable_root_password: true
         proxmox_lifecycle_intent: full
+        # The launcher starts each container in the state listed here.
         proxmox_fleet_observation_override:
           containers:
             - {vmid: 7301, name: busy-host, status: running}
             - {vmid: 7303, name: idle-host, status: running}
             - {vmid: 7305, name: override-host, status: running}
-            - {vmid: 7308, name: probe-busy-host, status: running}
             - {vmid: 7310, name: probe-failing-host, status: running}
-            - {vmid: 7311, name: self-include-host, status: running}
+            - {vmid: 7311, name: workstation, status: stopped}
         proxmox_lxc:
           vmid: "{{ busy_check_vmid }}"
           hostname: "{{ inventory_hostname | replace('_', '-') }}"
@@ -53,15 +41,12 @@ all:
           pubkey: ssh-ed25519 AAAAABUSYCHECK lifecycle@test
         docker_enabled: true
         gpu_enabled: true
-        proxmox_lxc_capability_defaults:
-          features:
-            - nesting=1
-            - keyctl=1
         docker_agents_enabled: false
+        proxmox_lxc_capability_defaults: {features: [nesting=1, keyctl=1]}
         # Unnormalized like production's playbook_dir/../stacks default.
         lxc_docker_env_stacks_source: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/shared/../source"
         lxc_docker_env_shared_mount_source: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/shared"
-        busy_check_fixture_files: []
+        busy_check_fixture_stacks: {plain: {}}
         busy_check_expected_deferrals: []
         busy_check_earlier_deferral: "earlier_host/app: busy"
         lxc_busy_check_deferral_file: "{{ lifecycle_test_state_dir }}/{{ busy_check_vmid }}.deferrals"
@@ -69,54 +54,48 @@ all:
         busy_host:
           busy_check_vmid: 7301
           busy_check_fixture_stacks:
-            busy-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
+            plain: {}
+            busy-app:
+              name: busy-project
+              x-busy-check: {service: worker, command: [sh, -c, exit 1], timeout: 5}
+            failing-app:
+              x-busy-check: {service: worker, command: [sh, -c, echo lost >&2; exit 3], timeout: 5}
             # Rejected by validation, so it must fail closed though its command reports idle.
-            template-app: {}
-          busy_check_fixture_files:
-            - stack: template-app
-              name: compose.override.yaml.j2
-              content: |
-                x-busy-check: {service: worker, command: [sh, -c, exit 0], timeout: 5}
-            - {stack: busy-app, name: compose.override.yaml, content: "name: busy-project\n"}
+            rejected-app:
+              x-busy-check: {service: worker, command: [sh, -c, exit 0], timeout: 0}
           busy_check_expected_deferrals:
             - "busy_host/busy-app: busy"
-            - "busy_host/template-app: check failed (compose.x-busy-check:
-              x-busy-check is not supported in a template (compose.override.yaml.j2))"
+            - "busy_host/failing-app: check failed (exited 3: lost)"
+            - "busy_host/rejected-app: check failed (compose.x-busy-check.timeout:
+              timeout must be an integer number of seconds from 1 to 60)"
         idle_host:
           busy_check_vmid: 7303
           busy_check_fixture_stacks:
-            idle-app: {service: worker, command: [sh, -c, exit 0], timeout: 5}
-            undeployed-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
+            idle-app:
+              x-busy-check: {service: worker, command: [sh, -c, exit 0], timeout: 5}
+            undeployed-app:
+              x-busy-check: {service: worker, command: [sh, -c, exit 1], timeout: 5}
           lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/idle_host.probed; exit 0"
         override_host:
           busy_check_vmid: 7305
           lxc_busy_check_override: true
           busy_check_fixture_stacks:
-            override-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
+            override-app:
+              x-busy-check: {service: worker, command: [sh, -c, exit 1], timeout: 5}
           lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/override_host.probed; exit 1"
         # Without Docker, so a probe gated on docker_enabled would not run.
-        probe_busy_host:
-          busy_check_vmid: 7308
-          docker_enabled: false
-          busy_check_fixture_stacks: {}
-          lxc_busy_check_host_command: >-
-            touch {{ lifecycle_test_state_dir }}/probe_busy_host.probed; echo 2 agents working; exit 1
-          busy_check_expected_deferrals:
-            - "probe_busy_host: busy (2 agents working)"
-        # A failed host probe defers the host's steps but not its stacks: plain still deploys.
         probe_failing_host:
           busy_check_vmid: 7310
-          busy_check_fixture_stacks: {}
+          docker_enabled: false
           lxc_busy_check_host_command: >-
             touch {{ lifecycle_test_state_dir }}/probe_failing_host.probed; echo broken >&2; exit 3
           busy_check_expected_deferrals:
             - "probe_failing_host: check failed (exited 3: broken)"
-        # A run that includes its own control node defers it even with the
-        # override on and a probe that would report idle, and records no
+        # The control node, named as the hostname double answers. A run that
+        # includes it configures the guest and its stacks but defers its host
+        # steps, even with the override on, so it is not started. It records no
         # deferral line, so ./run.sh does not exit 3 for it.
-        self_include_host:
+        workstation:
           busy_check_vmid: 7311
           proxmox_skip_self: false
           lxc_busy_check_override: true
-          busy_check_fixture_stacks: {}
-          lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/self_include_host.probed; exit 0"
