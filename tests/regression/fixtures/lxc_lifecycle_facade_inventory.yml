@@ -20,23 +20,15 @@ all:
         proxmox_lxc_disable_root_password: true
         proxmox_lifecycle_policy:
           strict_validation: false
-          rebuild_on_release_mismatch: true
-          allow_destructive_transitions: true
-          cleanup_rebuilt_state: false
         proxmox_fleet_preflight_enabled: false
         lifecycle_expected_start_container: false
       hosts:
         full_create:
           lifecycle_vmid: 4401
           proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
           lifecycle_runtime_state: absent
           lifecycle_guest_address: 192.0.2.41
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: absent
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: provision
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: true
@@ -44,52 +36,36 @@ all:
           lifecycle_expected_outcome: configured
           lifecycle_expected_before_runtime: absent
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
           lifecycle_expected_events:
             - api_reconciliation
             - container_transition
             - host_reconciliation
             - runtime_refresh
-            - release_refresh
             - access_restoration
             - guest_address
             - guest_configuration
         full_running:
           lifecycle_vmid: 4425
           proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
           lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: provision
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: true
           lifecycle_expected_outcome: configured
           lifecycle_expected_before_runtime: running
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
           lifecycle_expected_events:
             - api_reconciliation
             - host_reconciliation
             - runtime_refresh
-            - release_refresh
             - access_restoration
             - guest_configuration
         configure_absent:
           lifecycle_vmid: 4402
           proxmox_lifecycle_intent: configure_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: absent
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: absent
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: false
           lifecycle_expected_restore_guest_access: false
           lifecycle_expected_configure_guest: false
@@ -103,17 +79,8 @@ all:
         configure_stopped:
           lifecycle_vmid: 4411
           proxmox_lifecycle_intent: configure_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: stopped
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: skipped_stopped
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: false
-            cleanup_rebuilt_state: false
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: false
           lifecycle_expected_restore_guest_access: false
           lifecycle_expected_configure_guest: false
@@ -124,94 +91,11 @@ all:
           lifecycle_expected_planning_failure: >-
             Configure-only lifecycle requires an existing running container;
             observed state is stopped.
-        configure_desired_absent:
-          lifecycle_vmid: 4412
-          proxmox_lifecycle_intent: configure_only
-          lifecycle_desired_state: absent
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: not_applicable
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: skipped
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_events: []
-          lifecycle_expected_planning_failure: >-
-            Configure-only lifecycle requires desired state present;
-            desired state is absent.
-        configure_rebuild_required:
-          lifecycle_vmid: 4413
-          proxmox_lifecycle_intent: configure_only
-          lifecycle_desired_state: present
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "11"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "11"
-          lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: skipped
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_events: []
-          lifecycle_expected_planning_failure: >-
-            Configure-only lifecycle cannot perform the required rebuild;
-            guest release 11 differs from desired release 12.
-        full_rebuild:
-          lifecycle_vmid: 4403
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "11"
-          lifecycle_release_probe_state: probed
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: true
-            allow_destructive_transitions: true
-            cleanup_rebuilt_state: true
-          lifecycle_seed_release: "11"
-          lifecycle_expected_transition: rebuild
-          lifecycle_expected_destructive: true
-          lifecycle_expected_reconcile_host_config: true
-          lifecycle_expected_restore_guest_access: true
-          lifecycle_expected_configure_guest: true
-          lifecycle_expected_start_container: true
-          lifecycle_expected_outcome: configured
-          lifecycle_expected_rebuilt: true
-          lifecycle_expected_known_host_cleanup: true
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
-          lifecycle_expected_events:
-            - api_reconciliation
-            - container_transition
-            - host_reconciliation
-            - runtime_refresh
-            - release_refresh
-            - access_restoration
-            - guest_configuration
         full_stopped:
           lifecycle_vmid: 4415
           proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
           lifecycle_runtime_state: stopped
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: skipped_stopped
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: false
-            cleanup_rebuilt_state: false
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: start
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: true
@@ -219,62 +103,40 @@ all:
           lifecycle_expected_outcome: configured
           lifecycle_expected_before_runtime: stopped
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
           lifecycle_expected_events:
             - api_reconciliation
             - container_transition
             - host_reconciliation
             - runtime_refresh
-            - release_refresh
             - access_restoration
             - guest_configuration
         provision_existing:
           lifecycle_vmid: 4404
           proxmox_lifecycle_intent: provision_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: provision
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: false
           lifecycle_expected_outcome: ensured
           lifecycle_expected_before_runtime: running
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
           lifecycle_expected_events:
             - api_reconciliation
             - host_reconciliation
             - runtime_refresh
-            - release_refresh
             - access_restoration
         provision_stopped:
           lifecycle_vmid: 4414
           proxmox_lifecycle_intent: provision_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: stopped
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: skipped_stopped
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: false
-            cleanup_rebuilt_state: false
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: provision
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: false
           lifecycle_expected_configure_guest: false
           lifecycle_expected_outcome: ensured
           lifecycle_expected_before_runtime: stopped
           lifecycle_expected_after_runtime: stopped
-          lifecycle_expected_after_release: ""
-          lifecycle_expected_after_probe_state: skipped_stopped
           lifecycle_expected_events:
             - api_reconciliation
             - host_reconciliation
@@ -282,13 +144,8 @@ all:
         provision_absent:
           lifecycle_vmid: 4416
           proxmox_lifecycle_intent: provision_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: absent
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: absent
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: provision
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: false
@@ -296,154 +153,33 @@ all:
           lifecycle_expected_outcome: ensured
           lifecycle_expected_before_runtime: absent
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
           lifecycle_expected_events:
             - api_reconciliation
             - container_transition
             - host_reconciliation
             - runtime_refresh
-            - release_refresh
             - access_restoration
-        provision_rebuild:
-          lifecycle_vmid: 4417
-          proxmox_lifecycle_intent: provision_only
-          lifecycle_desired_state: present
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "11"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "11"
-          lifecycle_expected_transition: rebuild
-          lifecycle_expected_destructive: true
-          lifecycle_expected_reconcile_host_config: true
-          lifecycle_expected_restore_guest_access: true
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_start_container: true
-          lifecycle_expected_outcome: ensured
-          lifecycle_expected_rebuilt: true
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
-          lifecycle_expected_events:
-            - api_reconciliation
-            - container_transition
-            - host_reconciliation
-            - runtime_refresh
-            - release_refresh
-            - access_restoration
-        full_remove:
-          lifecycle_vmid: 4405
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: absent
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: remove
-          lifecycle_expected_destructive: true
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: removed
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: absent
-          lifecycle_expected_after_release: ""
-          lifecycle_expected_after_probe_state: absent
-          lifecycle_expected_events:
-            - api_reconciliation
-            - container_transition
-            - runtime_refresh
-        full_remove_stopped:
-          lifecycle_vmid: 4427
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: absent
-          lifecycle_runtime_state: stopped
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: skipped_stopped
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: remove
-          lifecycle_expected_destructive: true
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: removed
-          lifecycle_expected_before_runtime: stopped
-          lifecycle_expected_after_runtime: absent
-          lifecycle_expected_after_release: ""
-          lifecycle_expected_after_probe_state: absent
-          lifecycle_expected_events:
-            - api_reconciliation
-            - container_transition
-            - runtime_refresh
-        full_already_absent:
-          lifecycle_vmid: 4409
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: absent
-          lifecycle_runtime_state: absent
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: absent
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: absent
-          lifecycle_expected_before_runtime: absent
-          lifecycle_expected_after_runtime: absent
-          lifecycle_expected_events: []
-        validate_absent_running:
-          lifecycle_vmid: 4410
-          proxmox_lifecycle_intent: validate_only
-          lifecycle_desired_state: absent
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: validated
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_events: []
         configure_running:
           lifecycle_vmid: 4406
           proxmox_lifecycle_intent: configure_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: true
           lifecycle_expected_outcome: configured
           lifecycle_expected_before_runtime: running
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
           lifecycle_expected_events:
             - host_reconciliation
             - runtime_refresh
-            - release_refresh
             - access_restoration
             - guest_configuration
         validate_running:
           lifecycle_vmid: 4407
           proxmox_lifecycle_intent: validate_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: false
           lifecycle_expected_restore_guest_access: false
           lifecycle_expected_configure_guest: false
@@ -454,13 +190,8 @@ all:
         validate_absent:
           lifecycle_vmid: 4418
           proxmox_lifecycle_intent: validate_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: absent
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: absent
-          lifecycle_seed_release: "12"
           lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: false
           lifecycle_expected_restore_guest_access: false
           lifecycle_expected_configure_guest: false
@@ -471,17 +202,8 @@ all:
         validate_stopped:
           lifecycle_vmid: 4419
           proxmox_lifecycle_intent: validate_only
-          lifecycle_desired_state: present
           lifecycle_runtime_state: stopped
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: skipped_stopped
-          lifecycle_seed_release: "12"
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: false
-            cleanup_rebuilt_state: false
           lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: false
           lifecycle_expected_restore_guest_access: false
           lifecycle_expected_configure_guest: false
@@ -492,15 +214,10 @@ all:
         validation_failed:
           lifecycle_vmid: 4408
           proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
           lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          lifecycle_seed_release: "12"
           lifecycle_validation_status: mismatch
           lifecycle_validation_message: Invalid DNS configuration detected
           lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
           lifecycle_expected_reconcile_host_config: false
           lifecycle_expected_restore_guest_access: false
           lifecycle_expected_configure_guest: false
@@ -508,136 +225,7 @@ all:
           lifecycle_expected_before_runtime: running
           lifecycle_expected_after_runtime: running
           lifecycle_expected_events: []
-        rebuild_unauthorized:
-          lifecycle_vmid: 4420
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "11"
-          lifecycle_release_probe_state: probed
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: true
-            cleanup_rebuilt_state: true
-          lifecycle_seed_release: "11"
-          lifecycle_expected_transition: rebuild
-          lifecycle_expected_destructive: true
-          lifecycle_expected_reconcile_host_config: true
-          lifecycle_expected_restore_guest_access: true
-          lifecycle_expected_configure_guest: true
-          lifecycle_expected_outcome: skipped
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_events: []
-          lifecycle_expected_known_host_cleanup: false
-          lifecycle_expected_planning_failure: >-
-            Lifecycle plan requires destructive transition 'rebuild', but
-            persistent lifecycle policy does not authorize destructive transitions.
-        release_unavailable_authorized:
-          lifecycle_vmid: 4421
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
-          lifecycle_runtime_state: stopped
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: skipped_stopped
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: skipped
-          lifecycle_expected_before_runtime: stopped
-          lifecycle_expected_after_runtime: stopped
-          lifecycle_expected_events: []
-          lifecycle_expected_planning_failure: >-
-            Guest release observation is required when release-based rebuild
-            policy is enabled for a desired-present container; observed release
-            state is skipped_stopped.
-        release_matching_unauthorized:
-          lifecycle_vmid: 4422
-          proxmox_lifecycle_intent: provision_only
-          lifecycle_desired_state: present
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: true
-            cleanup_rebuilt_state: false
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: provision
-          lifecycle_expected_destructive: false
-          lifecycle_expected_reconcile_host_config: true
-          lifecycle_expected_restore_guest_access: true
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: ensured
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_after_release: "12"
-          lifecycle_expected_after_probe_state: probed
-          lifecycle_expected_events:
-            - api_reconciliation
-            - host_reconciliation
-            - runtime_refresh
-            - release_refresh
-            - access_restoration
-        release_unavailable_unauthorized:
-          lifecycle_vmid: 4423
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: present
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: ""
-          lifecycle_release_probe_state: probe_failed
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: true
-            cleanup_rebuilt_state: false
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: none
-          lifecycle_expected_destructive: false
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: skipped
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_events: []
-          lifecycle_expected_planning_failure: >-
-            Guest release observation is required when release-based rebuild
-            policy is enabled for a desired-present container; observed release
-            state is probe_failed.
-        remove_unauthorized:
-          lifecycle_vmid: 4424
-          proxmox_lifecycle_intent: full
-          lifecycle_desired_state: absent
-          lifecycle_runtime_state: running
-          lifecycle_actual_release: "12"
-          lifecycle_release_probe_state: probed
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: true
-            cleanup_rebuilt_state: false
-          lifecycle_seed_release: "12"
-          lifecycle_expected_transition: remove
-          lifecycle_expected_destructive: true
-          lifecycle_expected_reconcile_host_config: false
-          lifecycle_expected_restore_guest_access: false
-          lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: skipped
-          lifecycle_expected_before_runtime: running
-          lifecycle_expected_after_runtime: running
-          lifecycle_expected_events: []
-          lifecycle_expected_planning_failure: >-
-            Lifecycle plan requires destructive transition 'remove', but
-            persistent lifecycle policy does not authorize destructive transitions.
     lifecycle_plan_failures:
       hosts:
         configure_absent:
         configure_stopped:
-        configure_desired_absent:
-        configure_rebuild_required:
-        rebuild_unauthorized:
-        release_unavailable_authorized:
-        release_unavailable_unauthorized:
-        remove_unauthorized:

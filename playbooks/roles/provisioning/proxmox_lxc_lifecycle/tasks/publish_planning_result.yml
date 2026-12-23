@@ -22,8 +22,7 @@
                   'Lifecycle planning barrier blocked execution because planning failed for '
                   ~ (hostvars.localhost.proxmox_lifecycle_failed_target_hosts | join(', '))
                   ~ '.'
-                ),
-                'rebuilt': false
+                )
               },
               'observations': {
                 'before': lxc_lifecycle_result.observations.before,

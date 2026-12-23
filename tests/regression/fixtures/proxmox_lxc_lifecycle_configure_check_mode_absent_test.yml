@@ -18,13 +18,11 @@
   gather_facts: false
   vars:
     proxmox_lifecycle_runtime_state: absent
-    proxmox_lifecycle_rebuilt: false
     proxmox_lxc_lifecycle_plan:
       container_transition: none
       reconcile_host_config: false
       restore_guest_access: false
       configure_guest: true
-      destructive: false
       reason: test
     docker_enabled: true
     workstation_enabled: true

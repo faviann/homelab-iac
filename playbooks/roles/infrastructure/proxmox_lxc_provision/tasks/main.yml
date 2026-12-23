@@ -1,8 +1,7 @@
 ---
 # Main tasks file for proxmox_lxc_provision role
 # Ensures the desired LXC exists via the Proxmox API.
-# Lifecycle decisions such as rebuilds, inspection, and cleanup are owned by
-# provisioning/proxmox_lxc_lifecycle.
+# Lifecycle decisions are owned by provisioning/proxmox_lxc_lifecycle.
 
 - name: Validate API-facing LXC contract slice
   ansible.builtin.assert:
@@ -64,7 +63,7 @@
     tags: "{{ proxmox_lxc_api_spec.tags | default(omit) }}"
     timeout: "{{ proxmox_lxc_api_spec.timeout | default(omit) }}"
     ostype: "{{ proxmox_lxc_api_spec.ostype | default(omit) }}"
-    state: "{{ proxmox_lxc_api_spec.state | default('present') }}"
+    state: present
     update: "{{ proxmox_lxc_api_spec['update'] | default(false) | bool }}"
   register: proxmox_lxc_result
   delegate_to: "{{ proxmox_api_delegate_host }}"
@@ -87,5 +86,5 @@
   ansible.builtin.debug:
     msg: >-
       Container {{ proxmox_lxc_api_spec.hostname }} (vmid {{ proxmox_lxc_api_spec.vmid }})
-      ensured {{ proxmox_lxc_api_spec.state | default('present') }}.
+      ensured present.
   when: proxmox_lxc_result is defined and proxmox_lxc_result.changed

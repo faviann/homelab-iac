@@ -3,44 +3,15 @@
   hosts: localhost
   connection: local
   gather_facts: false
-  vars:
-    _base_policy:
-      strict_validation: false
-      rebuild_on_release_mismatch: true
-      cleanup_rebuilt_state: true
-    _base_contract:
-      api_spec:
-        state: present
-        hostname: invalid-host
-        vmid: 4999
-        node: pve-a
-        ostemplate: local:vztmpl/debian-12-standard_12.2-1_amd64.tar.zst
-      host_config:
-        vmid: 4999
-        hostname: invalid-host
-        bind_mounts: {}
-        idmap: []
-        features: []
-      guest_bootstrap:
-        vmid: 4999
-        hostname: invalid-host
-        pubkey: ""
   tasks:
     - name: Invalid runtime state causes validation failure
       block:
         - name: Seed an invalid lifecycle runtime state
           ansible.builtin.set_fact:
-            proxmox_lifecycle_intent: full
-            proxmox_lifecycle_policy_effective: "{{ _base_policy }}"
-            proxmox_lxc_contract: "{{ _base_contract }}"
             proxmox_lifecycle_observation:
               status: ok
               message: Build succeeded
             proxmox_lifecycle_runtime_state: BANANAS
-            proxmox_lifecycle_actual_release: "12"
-            proxmox_lifecycle_release_probe_state: probed
-            proxmox_lifecycle_release_mismatch: false
-            proxmox_lifecycle_desired_release: "12"
 
         - name: Run lifecycle state validation
           ansible.builtin.include_tasks:

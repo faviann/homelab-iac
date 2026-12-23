@@ -10,9 +10,6 @@
         proxmox_lifecycle_planning_problem: stale
         proxmox_lifecycle_barrier_blocked: true
         proxmox_lifecycle_execution_failure_snapshot: {host: stale}
-        proxmox_lifecycle_rebuilt: true
-        proxmox_lxc_rebuilt: true
-        lxc_lifecycle_skip_host: true
         proxmox_lxc_lifecycle_plan: {container_transition: start}
         proxmox_lxc_lifecycle_observation_before: {runtime_state: stopped}
         proxmox_lxc_lifecycle_observation_after: {runtime_state: running}
@@ -215,27 +212,6 @@
       when: lifecycle_test_case == 'execution_failure'
       run_once: true
 
-    - name: Assert check mode neither stops nor removes a guest planned for removal
-      ansible.builtin.assert:
-        that:
-          - hostvars.check_remove.lxc_lifecycle_result.plan.container_transition == 'remove'
-          - hostvars.check_remove.lxc_lifecycle_result.outcome.status == 'checked'
-          - >-
-            hostvars.check_remove.lxc_lifecycle_result.observations.after.runtime_state
-            == 'running'
-      when: lifecycle_test_case == 'check_remove'
-      run_once: true
-
-    - name: Assert a running target's guest release is observed before planning
-      ansible.builtin.assert:
-        that:
-          - hostvars.check_running.lxc_lifecycle_result.observations.before.release == '12'
-          - >-
-            hostvars.check_running.lxc_lifecycle_result.observations.before.release_probe_state
-            == 'probed'
-      when: lifecycle_test_case == 'check_running'
-      run_once: true
-
     - name: Assert a compilation failure blocks an otherwise valid target
       ansible.builtin.assert:
         that:
@@ -266,9 +242,6 @@
           - hostvars.workstation.proxmox_lifecycle_planning_problem == ''
           - not (hostvars.workstation.proxmox_lifecycle_barrier_blocked | bool)
           - hostvars.workstation.proxmox_lifecycle_execution_failure_snapshot == {}
-          - not (hostvars.workstation.proxmox_lifecycle_rebuilt | bool)
-          - not (hostvars.workstation.proxmox_lxc_rebuilt | bool)
-          - not (hostvars.workstation.lxc_lifecycle_skip_host | bool)
           - hostvars.workstation.proxmox_lxc_lifecycle_plan == {}
           - hostvars.workstation.proxmox_lxc_lifecycle_observation_before == {}
           - hostvars.workstation.proxmox_lxc_lifecycle_observation_after == {}
@@ -289,8 +262,7 @@
       run_once: true
 
     # Self-include defers the host's steps whether or not busy checks apply to
-    # the guest, so even this stopped control node is not started. The same rule
-    # keeps a self-included run from removing the host it runs on.
+    # the guest, so even this stopped control node is not started.
     - name: Assert the control node can be intentionally included without its host-side steps
       ansible.builtin.assert:
         that:

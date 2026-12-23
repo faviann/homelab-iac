@@ -25,14 +25,11 @@ all:
         proxmox_lifecycle_intent: provision_only
         proxmox_lifecycle_policy:
           strict_validation: false
-          rebuild_on_release_mismatch: false
-          allow_destructive_transitions: false
         proxmox_fleet_observation_override:
           containers: []
       hosts:
         wiring_target:
           proxmox_lxc:
-            state: present
             vmid: 7201
             hostname: wiring-target
             node: pve-a
@@ -46,7 +43,6 @@ all:
         wiring_peer:
           proxmox_api_token_secret: "{{ lifecycle_wiring_peer_token | default('controlled-api-token') }}"
           proxmox_lxc:
-            state: present
             vmid: 7202
             hostname: wiring-peer
             node: pve-a

@@ -17,8 +17,6 @@ all:
         proxmox_lxc_disable_root_password: true
         proxmox_lifecycle_policy:
           strict_validation: false
-          rebuild_on_release_mismatch: false
-          allow_destructive_transitions: false
         proxmox_fleet_observation_override:
           containers:
             - vmid: 7101
@@ -33,11 +31,7 @@ all:
             - vmid: 7106
               name: check-running
               status: running
-            - vmid: 7107
-              name: check-remove
-              status: running
         proxmox_lxc_global_defaults:
-          state: present
           node: pve-a
           ostemplate: local:vztmpl/debian-12-standard_12.2-1_amd64.tar.zst
           cores: 1
@@ -82,13 +76,3 @@ all:
           proxmox_lxc:
             vmid: 7106
             hostname: check-running
-        check_remove:
-          proxmox_lifecycle_intent: full
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: false
-            allow_destructive_transitions: true
-          proxmox_lxc:
-            vmid: 7107
-            hostname: check-remove
-            state: absent

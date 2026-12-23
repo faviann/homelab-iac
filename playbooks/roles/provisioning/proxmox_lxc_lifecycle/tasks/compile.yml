@@ -8,19 +8,3 @@
 - name: Build the effective LXC specification
   ansible.builtin.include_role:
     name: provisioning/lxc_spec_builder
-
-- name: Resolve desired Debian release from compiled contract
-  ansible.builtin.set_fact:
-    proxmox_lifecycle_desired_release_candidates: "{{ proxmox_lxc_contract.derived_metadata.desired_debian_release_candidates }}"
-    proxmox_lifecycle_desired_release: "{{ proxmox_lxc_contract.derived_metadata.desired_debian_release }}"
-
-- name: Validate desired Debian release can be derived when rebuilds are enabled
-  ansible.builtin.assert:
-    that:
-      - proxmox_lifecycle_desired_release | length > 0
-    fail_msg: >-
-      Cannot derive desired Debian release from ostemplate '{{ proxmox_lxc_contract.api_spec.ostemplate }}'.
-      Expected a template name like 'debian-<major>-...'.
-  when:
-    - proxmox_lifecycle_policy_effective.rebuild_on_release_mismatch | bool
-    - proxmox_lxc_contract.api_spec.state | default('present') == 'present'

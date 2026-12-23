@@ -10,8 +10,6 @@
     proxmox_lifecycle_failed_target_hosts: []
     proxmox_lifecycle_execution_failure: {}
     lxc_lifecycle_results: {}
-    lxc_lifecycle_skip_hosts: []
-    lxc_lifecycle_rebuilt_hosts: []
   delegate_to: localhost
   delegate_facts: true
   run_once: true
@@ -22,9 +20,6 @@
     proxmox_lifecycle_planning_problem: ""
     proxmox_lifecycle_barrier_blocked: false
     proxmox_lifecycle_execution_failure_snapshot: {}
-    proxmox_lifecycle_rebuilt: false
-    proxmox_lxc_rebuilt: false
-    lxc_lifecycle_skip_host: false
     proxmox_lxc_lifecycle_plan: {}
     proxmox_lxc_lifecycle_observation_before: {}
     proxmox_lxc_lifecycle_observation_after: {}

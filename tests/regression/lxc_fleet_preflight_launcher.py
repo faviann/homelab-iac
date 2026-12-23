@@ -200,7 +200,7 @@ def run_regressions() -> int:
             str(INVENTORY),
             str(STANDALONE_PLAYBOOK),
             "--limit",
-            "target_conflict,release_problem,target_a",
+            "target_conflict,removal_request,target_a",
             "--check",
         ],
         cwd=REPO_ROOT,
@@ -214,7 +214,7 @@ def run_regressions() -> int:
     aggregate_report = aggregate_output.partition("Standalone lifecycle validation found")[2]
     aggregate_fragments = (
         "VMID 5199",  # targeted VMID conflict
-        "Guest release observation is required",  # target-local planning problem
+        "this repository never removes an LXC",  # target-local planning problem
         "'a_missing_vmid_hostname_owner' has no VMID",  # incomplete VMID
         "null_hostname_reservation",  # incomplete hostname
         "empty_hostname_reservation",  # incomplete hostname

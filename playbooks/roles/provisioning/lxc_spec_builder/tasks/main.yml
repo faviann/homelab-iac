@@ -107,7 +107,7 @@
         'storage', 'disk', 'mount_volumes', 'cores', 'cpus', 'cpuunits',
         'memory', 'swap', 'netif', 'unprivileged', 'onboot', 'timezone',
         'nameserver', 'searchdomain', 'mounts', 'startup', 'tags', 'timeout',
-        'ostype', 'state', 'update', 'start_on_create'
+        'ostype', 'update', 'start_on_create'
       ] -%}
       {%- set api_spec = identity | combine(
         _proxmox_lxc_compiled_spec
@@ -117,7 +117,6 @@
         | items2dict,
         recursive=True
       ) -%}
-      {%- set release_candidates = (_proxmox_lxc_compiled_spec.ostemplate | default('')) | regex_findall('debian-([0-9]+)-') -%}
       {{
         {
           'identity': identity,
@@ -141,13 +140,18 @@
             'vmid': identity.vmid,
             'hostname': identity.hostname,
             'pubkey': _proxmox_lxc_compiled_spec.pubkey | default('')
-          },
-          'derived_metadata': {
-            'desired_debian_release_candidates': release_candidates,
-            'desired_debian_release': release_candidates | first | default('')
           }
         }
       }}
+
+- name: Refuse to remove an LXC
+  ansible.builtin.assert:
+    that:
+      - _proxmox_lxc_compiled_spec.state | default('present') == 'present'
+    fail_msg: >-
+      {{ inventory_hostname }} sets state '{{ _proxmox_lxc_compiled_spec.state | default('present') }}', but this
+      repository never removes an LXC. Remove it by hand as described in
+      docs/inventory-structure-guide.md.
 
 - name: Validate assembled LXC spec
   ansible.builtin.assert:
@@ -168,7 +172,6 @@
       - _proxmox_lxc_compiled_spec.disk | length > 0
       - _proxmox_lxc_compiled_spec.netif is defined
       - _proxmox_lxc_compiled_spec.netif | length > 0
-      - _proxmox_lxc_compiled_spec.state in ['present', 'absent']
     fail_msg: >-
       Invalid LXC spec for {{ inventory_hostname }}.
       Assembled spec: {{ _proxmox_lxc_compiled_spec | to_nice_yaml }}
@@ -205,7 +208,6 @@
       - proxmox_lxc_contract.guest_bootstrap.pubkey is defined
       - proxmox_lxc_contract.guest_bootstrap.pubkey is string
       - proxmox_lxc_contract.guest_bootstrap.pubkey | trim | length > 0
-      - proxmox_lxc_contract.derived_metadata is mapping
       - proxmox_lxc_contract.identity.vmid == _proxmox_lxc_compiled_spec.vmid
       - proxmox_lxc_contract.identity.hostname == _proxmox_lxc_compiled_spec.hostname
       - proxmox_lxc_contract.api_spec.vmid == proxmox_lxc_contract.identity.vmid

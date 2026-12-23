@@ -9,7 +9,7 @@
         dest: "{{ lifecycle_test_state_dir }}/{{ busy_check_vmid }}.{{ item.key }}"
         content: "{{ item.value }}"
         mode: "0600"
-      loop: "{{ {'state': 'running', 'release': '12', 'events': '', 'conf': ''} | dict2items }}"
+      loop: "{{ {'state': 'running', 'events': '', 'conf': ''} | dict2items }}"
       delegate_to: localhost
 
     - name: Create source and deployed stack directories
@@ -140,12 +140,6 @@
     shared_stacks: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/shared/stacks"
     host_steps: [api_reconciliation, host_reconciliation, docker_runtime, nvidia_runtime, apt_upgrade, reboot]
   tasks:
-    - name: Assert a planned removal went ahead despite a busy stack
-      ansible.builtin.assert:
-        that: "'container_transition' in events"
-        fail_msg: "{{ inventory_hostname }} removal events: {{ events }}"
-      when: busy_check_removed
-
     - name: Assert host steps ran only on hosts that were not deferred
       ansible.builtin.assert:
         that: >-
@@ -153,7 +147,6 @@
           if host_deferred | bool
           else (host_steps | difference(events) | length == 0)
         fail_msg: "{{ inventory_hostname }} host steps: {{ events }}"
-      when: not busy_check_removed
 
     - name: Assert deferred stacks kept their deployed files and saw no compose command
       ansible.builtin.assert:
@@ -170,16 +163,14 @@
           - (shared_stacks ~ '/' ~ item ~ ' | compose -p ' ~ item ~ ' up -d') in docker_calls
         fail_msg: "{{ inventory_hostname }}/{{ item }} was not deployed"
       loop: "{{ busy_check_fixture_stacks.keys() | list | difference(deferred_stacks) + ['plain'] }}"
-      when:
-        - not busy_check_removed
-        - docker_enabled | bool
+      when: docker_enabled | bool
 
     - name: Assert host probes ran only where declared, without the override, on running hosts
       ansible.builtin.assert:
         that: >-
           (lifecycle_test_state_dir ~ '/' ~ inventory_hostname ~ '.probed') is exists
           == (lxc_busy_check_host_command is defined
-              and not (lxc_busy_check_override | default(false)) and not busy_check_removed)
+              and not (lxc_busy_check_override | default(false)))
         fail_msg: "{{ inventory_hostname }} host probe ran when it should not have, or did not run"
 
     # Stack sync's restart probe also lists containers, filtered to non-one-off ones.
@@ -187,7 +178,7 @@
       ansible.builtin.assert:
         that: >-
           (probe_calls | length > 0)
-          == (item.value | length > 0 and not (lxc_busy_check_override | default(false)) and not busy_check_removed)
+          == (item.value | length > 0 and not (lxc_busy_check_override | default(false)))
         fail_msg: "{{ inventory_hostname }}/{{ item.key }} probe calls: {{ probe_calls }}"
       vars:
         probe_calls: >-

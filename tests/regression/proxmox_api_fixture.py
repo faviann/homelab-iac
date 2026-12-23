@@ -23,7 +23,7 @@ COMMON_OBSERVATION = [
     {"vmid": 5102, "name": "target-b", "node": "pve-b", "status": "stopped"},
     {
         "vmid": 5105,
-        "name": "release-problem",
+        "name": "removal-request",
         "node": "pve-a",
         "status": "stopped",
     },

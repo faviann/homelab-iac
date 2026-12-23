@@ -37,14 +37,11 @@ all:
         proxmox_lifecycle_guest_address_delay: 0
         proxmox_lifecycle_policy:
           strict_validation: false
-          rebuild_on_release_mismatch: false
-          allow_destructive_transitions: false
         proxmox_fleet_preflight_enabled: false
       hosts:
         created_guest:
           ansible_host: created-guest.invalid
           proxmox_lxc:
-            state: present
             vmid: 7301
             hostname: created-guest
             node: pve-a
@@ -58,7 +55,6 @@ all:
         created_guest_without_address:
           ansible_host: created-guest-without-address.invalid
           proxmox_lxc:
-            state: present
             vmid: 7302
             hostname: created-guest-without-address
             node: pve-a

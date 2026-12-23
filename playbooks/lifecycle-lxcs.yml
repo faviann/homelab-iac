@@ -128,22 +128,6 @@
           {%-   endif -%}
           {%- endfor -%}
           {{ results }}
-        lxc_lifecycle_skip_hosts: >-
-          {%- set hosts = [] -%}
-          {%- for host in hostvars.localhost.proxmox_lifecycle_target_hosts | default([]) -%}
-          {%-   if hostvars[host].lxc_lifecycle_skip_host | default(false) | bool -%}
-          {%-     set _ = hosts.append(host) -%}
-          {%-   endif -%}
-          {%- endfor -%}
-          {{ hosts }}
-        lxc_lifecycle_rebuilt_hosts: >-
-          {%- set hosts = [] -%}
-          {%- for host in hostvars.localhost.proxmox_lifecycle_target_hosts | default([]) -%}
-          {%-   if hostvars[host].proxmox_lxc_rebuilt | default(false) | bool -%}
-          {%-     set _ = hosts.append(host) -%}
-          {%-   endif -%}
-          {%- endfor -%}
-          {{ hosts }}
       delegate_to: localhost
       delegate_facts: true
       run_once: true

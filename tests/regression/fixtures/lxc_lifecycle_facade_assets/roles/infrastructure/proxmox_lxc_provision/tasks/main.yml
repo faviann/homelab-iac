@@ -9,29 +9,12 @@
     lifecycle_event_record_path: >-
       {{ lifecycle_test_state_dir }}/{{ proxmox_lxc_contract.api_spec.vmid }}.events
 
-- name: Record container removal transition
-  ansible.builtin.copy:
-    dest: "{{ lifecycle_event_record_path }}"
-    content: "{{ lookup('ansible.builtin.file', lifecycle_event_record_path, rstrip=false) }}container_transition\n"
-    mode: "0600"
-  delegate_to: localhost
-  vars:
-    lifecycle_event_record_path: >-
-      {{ lifecycle_test_state_dir }}/{{ proxmox_lxc_contract.api_spec.vmid }}.events
-  when: proxmox_lxc_contract.api_spec.state == 'absent'
-
-# community.proxmox.proxmox 2.0.0 answers `state: absent` for a running guest
-# with an unchanged "stop it before deletion" result, so the double keeps a
-# running guest in place unless a stop was issued first.
 - name: Model the observable state established by provisioning
   ansible.builtin.copy:
     dest: "{{ lifecycle_test_state_dir }}/{{ proxmox_lxc_contract.api_spec.vmid }}.state"
     content: >-
       {%- set observed = lookup('ansible.builtin.file', lifecycle_observed_state_path) | trim -%}
-      {%- if proxmox_lxc_contract.api_spec.state == 'absent' -%}
-      {{ observed if observed == 'running' else 'absent' }}
-      {%- elif proxmox_lxc_lifecycle_plan.container_transition == 'rebuild'
-              or proxmox_lifecycle_runtime_state == 'absent' -%}
+      {%- if proxmox_lifecycle_runtime_state == 'absent' -%}
       {{
         'running'
         if (
@@ -48,11 +31,3 @@
   vars:
     lifecycle_observed_state_path: >-
       {{ lifecycle_test_state_dir }}/{{ proxmox_lxc_contract.api_spec.vmid }}.state
-
-- name: Model the release established by provisioning
-  ansible.builtin.copy:
-    dest: "{{ lifecycle_test_state_dir }}/{{ proxmox_lxc_contract.api_spec.vmid }}.release"
-    content: "{{ proxmox_lifecycle_desired_release }}"
-    mode: "0600"
-  delegate_to: localhost
-  when: proxmox_lxc_contract.api_spec.state == 'present'

@@ -20,7 +20,6 @@
 # ==============================================================================
 # Baseline container settings merged with host_vars before provisioning
 proxmox_lxc_defaults:
-  state: present
   update: false
   unprivileged: true
   onboot: true

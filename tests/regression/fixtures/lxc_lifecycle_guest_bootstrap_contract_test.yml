@@ -18,11 +18,7 @@
       reconcile_host_config: false
       restore_guest_access: true
       configure_guest: false
-      destructive: false
       reason: test
-    proxmox_lifecycle_rebuilt: false
-    proxmox_lifecycle_policy_effective:
-      cleanup_rebuilt_state: false
     # A caller-local value must not replace the lifecycle's compiled slice.
     lxc_ssh_key_injector_guest_bootstrap:
       vmid: 9999

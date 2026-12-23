@@ -53,7 +53,6 @@ def main() -> int:
         (root / "authorized_keys").write_text(identity.with_suffix(".pub").read_text())
         for vmid in (ADDRESSED, UNADDRESSED):
             (state_dir / f"{vmid}.state").write_text("absent", encoding="utf-8")
-            (state_dir / f"{vmid}.release").write_text("12", encoding="utf-8")
             (state_dir / f"{vmid}.events").write_text("", encoding="utf-8")
             (state_dir / f"{vmid}.conf").write_text("", encoding="utf-8")
         (state_dir / f"{ADDRESSED}.address").write_text("127.0.0.1\n", encoding="utf-8")

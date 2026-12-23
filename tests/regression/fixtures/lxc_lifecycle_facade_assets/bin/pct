@@ -27,10 +27,6 @@ case "$1" in
   exec)
     command=$*
     case "$command" in
-      *VERSION_ID*)
-        echo release_refresh >> "$LIFECYCLE_TEST_STATE_DIR/$vmid.events"
-        cat "$LIFECYCLE_TEST_STATE_DIR/$vmid.release"
-        ;;
       *CHANGED=*)
         echo access_restoration >> "$LIFECYCLE_TEST_STATE_DIR/$vmid.events"
         echo "CHANGED=1"

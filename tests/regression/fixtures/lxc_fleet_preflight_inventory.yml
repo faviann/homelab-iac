@@ -14,8 +14,6 @@ all:
         proxmox_lifecycle_intent: validate_only
         proxmox_lifecycle_policy:
           strict_validation: false
-          rebuild_on_release_mismatch: false
-          allow_destructive_transitions: false
         proxmox_fleet_observation_override:
           containers:
             - vmid: 5101
@@ -25,10 +23,9 @@ all:
               name: target-b
               status: stopped
             - vmid: 5105
-              name: release-problem
+              name: removal-request
               status: stopped
         proxmox_lxc_global_defaults:
-          state: present
           node: pve-a
           ostemplate: local:vztmpl/debian-12-standard_12.2-1_amd64.tar.zst
           cores: 1
@@ -77,14 +74,11 @@ all:
             hostname: access-peer
           fleet_expected_status: planning_failed
           fleet_expected_shared_problem: true
-        release_problem:
+        removal_request:
           proxmox_lxc:
             vmid: 5105
-            hostname: release-problem
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: true
-            allow_destructive_transitions: false
+            hostname: removal-request
+            state: absent
         absent_reservation:
           # This managed, currently absent LXC intentionally lacks every
           # non-identity contract field. Limited target runs must still reserve
