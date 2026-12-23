@@ -19,19 +19,8 @@ import pytest
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 
-# Discriminates on elapsed time, so nothing else may run beside it.
-TIMING_SENSITIVE = {"lifecycle_run_lock_launcher.py"}
 
-
-@pytest.mark.parametrize(
-    "launcher",
-    [
-        pytest.param(
-            path.name, marks=pytest.mark.serial if path.name in TIMING_SENSITIVE else ()
-        )
-        for path in sorted(HERE.glob("*_launcher.py"))
-    ],
-)
+@pytest.mark.parametrize("launcher", sorted(path.name for path in HERE.glob("*_launcher.py")))
 def test_launcher(launcher: str) -> None:
     # Launchers write facts for made-up hosts and pin host keys under HOME, so
     # each gets its own of both. tmp_path is too long for the ssh sockets there.
