@@ -48,7 +48,7 @@ Run one doctor per run. `<feature-hosts>` lists, comma-separated, the inventory 
 
 - `exit=75`: a live mutation holds the lock. Stop and report its holder.
 - `❌ SSH unreachable`: the host is down. Every probe of its services will fail. Report it.
-- A host-key mismatch: report it to a person. Never clear `~/.ansible/known_hosts`.
+- A host-key mismatch: report it to a person. Never clear `~/.ansible/known_hosts` or a guest's `~/.ansible/known_hosts.<name>-<port>`.
 
 ## Drive
 
@@ -113,7 +113,7 @@ What `--check` still executes, audited from the roles: tasks marked `check_mode:
 
 ## Gotchas
 
-- `./run.sh --check` is not write-free. Host-key pinning runs with `check_mode: false` and rewrites the target's block in the control node's `~/.ansible/known_hosts`, writing an empty block for a stopped guest. The Proxmox trust check can add the Proxmox host key there when it has no entry. Every SSH-consuming live command (`./inspect.sh connectivity`, `./inspect.sh plan`, and `./run.sh`) does the same. `./inspect.sh probe` and `./inspect.sh journey` do not. This comes from reading the roles, not from observing a run.
+- `./run.sh --check` is not write-free. Host-key pinning runs with `check_mode: false` and rewrites the target's own `~/.ansible/known_hosts.<name>-<port>` on the control node, with no keys for a stopped guest. The Proxmox trust check can add the Proxmox host key to `~/.ansible/known_hosts` when it has no entry. Every SSH-consuming live command (`./inspect.sh connectivity`, `./inspect.sh plan`, and `./run.sh`) does the same. `./inspect.sh probe` and `./inspect.sh journey` do not. This comes from reading the roles, not from observing a run.
 - `Update apt cache` reports `changed` under `--check` without refreshing anything. See [Drift against the repo](#drift-against-the-repo-runsh---check).
 - `*.public.faviann.com` resolves to the WAN address, so those probes leave the LAN and return through the router. A public-tier failure while `auth.faviann.com` passes points at the WAN path first.
 
