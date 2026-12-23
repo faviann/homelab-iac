@@ -103,7 +103,9 @@ def test_unselected_optional_credential_is_not_validated_by_docker_role(tmp_path
 def test_filtered_deployment_preserves_managed_host_assets_without_unselected_credentials(
     tmp_path: Path, stack_filter: str,
 ) -> None:
-    source = tmp_path / "source"
+    # The jellyfin host has a jellyfin stack: a folder name in the path above the
+    # stacks must not select the others.
+    source = tmp_path / "stacks/selected"
     for stack in ("selected", "unselected"):
         (source / stack).mkdir(parents=True)
         (source / stack / "compose.yaml.j2").write_text(

@@ -1,23 +1,42 @@
 ---
-# Report: publish a stable deployment report from the stack reconciliation accumulator.
+# Report: publish what this run changed, read from each step's own result.
 
 - name: Publish stack sync deployment report
   ansible.builtin.set_fact:
     lxc_docker_env_deployment_report:
-      changed: >-
+      changed: "{{ results | selectattr('changed', 'defined') | selectattr('changed') | length > 0 }}"
+      discovered_stacks: "{{ lxc_docker_env_desired_top_level_stack_dirs }}"
+      quarantined_stacks: >-
         {{
-          (
-            (_lxc_docker_env_reconciliation.managed_assets.changed_results | default([]))
-            + (_lxc_docker_env_reconciliation.materialized.changed_results | default([]))
-            + (_lxc_docker_env_reconciliation.quarantined.changed_results | default([]))
-            + (_lxc_docker_env_reconciliation.started.changed_results | default([]))
-          )
-          | selectattr('changed', 'defined')
-          | selectattr('changed')
-          | list
-          | length > 0
+          _stack_sync_quarantine_results.results | selectattr('changed', 'defined') | selectattr('changed')
+          | map(attribute='item') | list
         }}
-      discovered_stacks: "{{ _lxc_docker_env_reconciliation.discovered_stacks | default([]) }}"
-      quarantined_stacks: "{{ _lxc_docker_env_reconciliation.quarantined.stacks | default([]) }}"
-      skipped_stacks: "{{ _lxc_docker_env_reconciliation.started.skipped_stacks | default([]) }}"
-      recreated_services: "{{ _lxc_docker_env_reconciliation.started.recreated_services | default([]) }}"
+      skipped_stacks: >-
+        {{
+          _stack_sync_stack_up_results.results | selectattr('skipped', 'defined')
+          | map(attribute='item.path') | map('dirname') | map('basename') | list
+        }}
+      recreated_services: >-
+        {{
+          _stack_sync_recreate_results.results | selectattr('changed', 'defined') | selectattr('changed')
+          | map(attribute='item') | list
+        }}
+  vars:
+    results: >-
+      {{
+        lxc_stack_sync_managed_assets.changed_results
+        + [
+          _stack_sync_quarantine_results,
+          _stack_sync_stack_dir_results,
+          _stack_sync_template_results,
+          _stack_sync_copy_results,
+          _stack_sync_prereq_dir_results,
+          _stack_sync_ownership_override_results,
+          _stack_sync_managed_file_parent_dir_results,
+          _stack_sync_managed_file_create_results,
+          _stack_sync_managed_file_permission_results,
+          _stack_sync_network_create,
+          _stack_sync_stack_up_results,
+          _stack_sync_recreate_results
+        ]
+      }}

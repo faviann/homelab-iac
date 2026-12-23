@@ -14,7 +14,7 @@ def restart_on_change_declarations(
 ) -> list[dict[str, str]]:
     """Every declared {stack, service, path}, with path relative to the stack directory.
 
-    compose_sources are the planner's {target_dir, content} entries; Compose files
+    compose_sources are stack sync's {target_dir, content} entries; Compose files
     sit at the stack root, so target_dir is the stack directory.
 
     A declared path must be a file this stack syncs from the repo, so a declaration
