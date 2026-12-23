@@ -208,12 +208,12 @@
       ansible.builtin.assert:
         that:
           - refusals.keys() | sort == ['4205', '4206', '4207']
-          - conf_4205 == read_4205 ~ edit
           - (temp_root ~ '/4206.conf') in refusals['4206']
           - (temp_root ~ '/4206.conf') is not exists
           - (temp_root ~ '/4207.conf') in refusals['4207']
           # 4205 and 4207 are seeded with the same file.
           - conf_4207 == read_4205 | replace(edit, '')
+          - conf_4205 == read_4205 ~ edit
           - query('fileglob', temp_root ~ '/420[567].pct-calls') == []
       vars:
         edit: "swap: 512\n"

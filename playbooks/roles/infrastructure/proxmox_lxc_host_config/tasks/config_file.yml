@@ -94,9 +94,8 @@
         label: "{{ item.key }}"
       when: _host_config_meanings[0] != _host_config_meanings[1]
 
-    # No owner, group or mode: /etc/pve is a FUSE filesystem that has neither
-    # chown nor chmod, and without them copy replaces the file exactly as
-    # lineinfile does, through AnsibleModule.atomic_move.
+    # No owner, group or mode: /etc/pve is a FUSE filesystem that fixes them
+    # itself, and copy keeps the file's own when none is given.
     # copy runs `validate` on the host just before that, so an edit made since
     # the read fails the task instead of being overwritten.
     - name: Replace the lines of the changed categories  # noqa: risky-file-permissions
