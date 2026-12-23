@@ -10,9 +10,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import yaml
-from ansible.plugins.filter.core import to_bool
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar, trust_as_template
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -49,35 +48,26 @@ fi
 
 
 def _render_first_login_scripts(temp_root: Path, home: Path) -> None:
-    """Render both scripts as Ansible would, without the cost of a playbook.
-
-    test_workstation_baseline.py proves the role installs them through Ansible.
-    """
-    setup = temp_root / "bin/workstation-setup"
-    hook = temp_root / "etc/profile.d/workstation-setup.sh"
-    variables = yaml.safe_load((BASELINE_ROLE / "defaults/main.yml").read_text()) | {
+    """Install what first_login.yml names, rendered by Ansible without a playbook."""
+    loader = DataLoader()
+    defaults = loader.load_from_file(
+        str(BASELINE_ROLE / "defaults/main.yml"), trusted_as_template=True
+    )
+    tasks = loader.load_from_file(
+        str(BASELINE_ROLE / "tasks/first_login.yml"), trusted_as_template=True
+    )
+    templar = Templar(loader, defaults | {
         "workstation_username": home.name,
         "workstation_home": str(home),
         "bitwarden_cli_bin_path": str(temp_root / "bin/bw"),
-        "workstation_setup_bin_path": str(setup),
+        "workstation_setup_bin_path": str(temp_root / "bin/workstation-setup"),
+        "workstation_setup_profile_hook_path": str(temp_root / "etc/profile.d/workstation-setup.sh"),
         "workstation_update_requires_bitwarden": True,
-    }
-    environment = Environment(
-        loader=FileSystemLoader(BASELINE_ROLE / "templates"),
-        undefined=StrictUndefined,
-        trim_blocks=True,
-        keep_trailing_newline=True,
-        # A default can hold another expression, which Ansible resolves too.
-        finalize=lambda value: environment.from_string(value).render(variables)
-        if isinstance(value, str)
-        else value,
-    )
-    environment.filters["bool"] = to_bool
-    for path, template in (
-        (setup, "workstation-setup.sh.j2"),
-        (hook, "workstation-setup-profile.sh.j2"),
-    ):
-        _write_executable(path, environment.get_template(template).render(variables))
+    })
+    for task in tasks:
+        template = task["ansible.builtin.template"]
+        text = trust_as_template((BASELINE_ROLE / "templates" / template["src"]).read_text())
+        _write_executable(Path(templar.template(template["dest"])), templar.template(text))
 
 
 def _prepare_completed_workstation(temp_root: Path) -> tuple[Path, dict[str, str]]:

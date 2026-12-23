@@ -622,7 +622,7 @@ def test_unset_keeps_every_other_line(
 ) -> None:
     repo.write("\n".join([*KEPT_LINES[:index], *removed, *KEPT_LINES[index:]]) + "\n")
 
-    result = repo.run("unset", "vault_removed")
+    result = repo.run_command("unset", "vault_removed")
 
     assert result.returncode == 0, result.stderr
     assert (result.stdout, result.stderr) == ("unset vault_removed: PASS\n", "")
@@ -645,7 +645,7 @@ def test_diff_names_the_keys_changed_since_a_commit(repo: VaultRepo) -> None:
     commit(repo, f"kept: {secret}\nrotated: old-{secret}\ndropped: {secret}\n")
     commit(repo, f"kept: '{secret}'\nrotated: new-{secret}\nadded: {secret}\n")
 
-    since_first = repo.run("diff", "HEAD~1")
+    since_first = repo.run_command("diff", "HEAD~1")
     since_head = repo.run("diff")
 
     assert since_first.returncode == 0, since_first.stderr

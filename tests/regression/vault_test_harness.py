@@ -172,7 +172,11 @@ class VaultRepo:
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
     def run(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-        """Call the operations in this process, which skips the launcher's start-up."""
+        """Call the operations in this process, which skips the launcher's start-up.
+
+        pytest hides warnings and logging from this disclosure check, so every operation
+        also needs a successful real run.
+        """
         with (
             self._checked() as output,
             mock.patch.dict(os.environ, self.env, clear=True),
