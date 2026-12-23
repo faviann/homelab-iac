@@ -103,62 +103,51 @@
         name: provisioning/proxmox_lxc_lifecycle
         tasks_from: execute
 
-- name: Assert lifecycle results from a limit-selected target
+- name: Assert lifecycle results from the targeted LXCs
   hosts: lxcs
   connection: local
   gather_facts: false
   tasks:
-    - name: Read target execution records
-      ansible.builtin.slurp:
-        src: "{{ lifecycle_test_state_dir }}/{{ hostvars[item].proxmox_lxc.vmid }}.events"
-      delegate_to: localhost
-      loop: >-
-        {{
-          ['workstation']
-          if lifecycle_test_case == 'self_skip'
-          else hostvars.localhost.proxmox_lifecycle_target_hosts
-        }}
-      register: lifecycle_barrier_event_records
-      run_once: true
-
-    - name: Assert cause and blocked results are operator-visible
+    - name: Assert each planning failure keeps its own cause and blocks the valid target
       ansible.builtin.assert:
         that:
+          - >-
+            hostvars.localhost.proxmox_lifecycle_target_hosts | sort
+            == ['barrier_compile_invalid', 'barrier_invalid', 'barrier_valid']
           - hostvars.barrier_invalid.lxc_lifecycle_result.outcome.status == 'planning_failed'
           - >-
             hostvars.barrier_invalid.lxc_lifecycle_result.outcome.reason
             is search('Configure-only lifecycle requires an existing running container')
+          - hostvars.barrier_compile_invalid.lxc_lifecycle_result.outcome.status == 'planning_failed'
+          - hostvars.barrier_compile_invalid.lxc_lifecycle_result.outcome.reason is search('cores')
           - hostvars.barrier_valid.lxc_lifecycle_result.outcome.status == 'blocked'
+          - >-
+            hostvars.barrier_valid.lxc_lifecycle_result.outcome.reason
+            is search('planning failed for barrier_invalid, barrier_compile_invalid')
           - hostvars.barrier_valid.lxc_lifecycle_result.plan.container_transition == 'start'
           - >-
-            lifecycle_barrier_event_records.results
-            | map(attribute='content')
-            | map('b64decode')
-            | map('trim')
-            | reject('equalto', '')
-            | list
-            | length == 0
+            hostvars.barrier_valid.lxc_lifecycle_result.keys() | sort
+            == ['intent', 'observations', 'outcome', 'plan']
           - >-
-            hostvars.localhost.proxmox_lifecycle_target_hosts | sort
-            == ['barrier_valid', 'barrier_invalid'] | sort
-          - >-
-            hostvars.barrier_valid.lxc_lifecycle_result.keys() | list | sort
-            == ['intent', 'observations', 'outcome', 'plan'] | sort
-          - "'host_actions' not in hostvars.barrier_valid.lxc_lifecycle_result"
-          - "'internal_snapshot' not in hostvars.barrier_invalid.lxc_lifecycle_result"
-      when: lifecycle_test_case == 'barrier'
+            [
+              hostvars.barrier_valid.lifecycle_events,
+              hostvars.barrier_invalid.lifecycle_events,
+              hostvars.barrier_compile_invalid.lifecycle_events
+            ] == ['', '', '']
+      when: lifecycle_test_case == 'blocked'
       run_once: true
 
-    - name: Assert command limits exclude unrelated LXCs from the barrier
+    - name: Assert check mode reports every targeted LXC and no other
       ansible.builtin.assert:
         that:
-          - hostvars.localhost.proxmox_lifecycle_target_hosts == ['barrier_valid']
-          - hostvars.barrier_valid.lxc_lifecycle_result.outcome.status == lifecycle_expected_valid_status
+          - >-
+            hostvars.localhost.proxmox_lifecycle_target_hosts | sort
+            == ['barrier_absent', 'barrier_running', 'barrier_valid']
+          - hostvars.barrier_absent.lxc_lifecycle_result.outcome.status == 'checked'
+          - hostvars.barrier_running.lxc_lifecycle_result.outcome.status == 'checked'
+          - hostvars.barrier_valid.lxc_lifecycle_result.outcome.status == 'checked'
           - hostvars.barrier_invalid.lxc_lifecycle_result is not defined
-          - hostvars.barrier_after_failure.lxc_lifecycle_result is not defined
-      vars:
-        lifecycle_expected_valid_status: "{{ 'checked' if ansible_check_mode else 'configured' }}"
-      when: lifecycle_test_case in ['limited', 'check']
+      when: lifecycle_test_case == 'check'
       run_once: true
 
     - name: Assert execution remains fail-fast without rollback
@@ -166,50 +155,12 @@
         that:
           - >-
             hostvars.localhost.proxmox_lifecycle_target_hosts
-            == ['barrier_valid', 'barrier_after_failure']
+            == ['barrier_valid', 'barrier_absent']
           - hostvars.barrier_valid.lxc_lifecycle_result.outcome.status == 'execution_failed'
-          - >-
-            hostvars.barrier_after_failure.lxc_lifecycle_result.outcome.status
-            == 'not_executed'
-          - >-
-            lifecycle_barrier_event_records.results
-            | selectattr('item', 'equalto', 'barrier_after_failure')
-            | map(attribute='content')
-            | first
-            | b64decode
-            | trim
-            | length == 0
-          - >-
-            lifecycle_barrier_event_records.results
-            | selectattr('item', 'equalto', 'barrier_valid')
-            | map(attribute='content')
-            | first
-            | b64decode
-            is search('container_transition')
+          - hostvars.barrier_absent.lxc_lifecycle_result.outcome.status == 'not_executed'
+          - hostvars.barrier_absent.lifecycle_events == ''
+          - hostvars.barrier_valid.lifecycle_events is search('container_transition')
       when: lifecycle_test_case == 'execution_failure'
-      run_once: true
-
-    - name: Assert a compilation failure blocks an otherwise valid target
-      ansible.builtin.assert:
-        that:
-          - >-
-            hostvars.localhost.proxmox_lifecycle_target_hosts | sort
-            == ['barrier_valid', 'barrier_compile_invalid'] | sort
-          - >-
-            hostvars.barrier_compile_invalid.lxc_lifecycle_result.outcome.status
-            == 'planning_failed'
-          - >-
-            hostvars.barrier_valid.lxc_lifecycle_result.outcome.status
-            == 'blocked'
-          - >-
-            lifecycle_barrier_event_records.results
-            | map(attribute='content')
-            | map('b64decode')
-            | map('trim')
-            | reject('equalto', '')
-            | list
-            | length == 0
-      when: lifecycle_test_case == 'compile_failure'
       run_once: true
 
     - name: Assert the default control node skip crosses neither split phase
@@ -227,14 +178,7 @@
           - hostvars.localhost.proxmox_lifecycle_compiled_target_hosts == []
           - hostvars.localhost.proxmox_lifecycle_failed_target_hosts == []
           - hostvars.localhost.proxmox_lifecycle_execution_failure == {}
-          - >-
-            lifecycle_barrier_event_records.results
-            | selectattr('item', 'equalto', 'workstation')
-            | map(attribute='content')
-            | first
-            | b64decode
-            | trim
-            | length == 0
+          - hostvars.workstation.lifecycle_events == ''
       when: lifecycle_test_case == 'self_skip'
       run_once: true
 
@@ -245,31 +189,12 @@
         that:
           - hostvars.localhost.proxmox_lifecycle_target_hosts == ['workstation']
           - hostvars.workstation.lxc_lifecycle_result.outcome.status == 'configured'
-          - workstation_events is search('guest_configuration')
-          - workstation_events is not search('container_transition')
-      vars:
-        workstation_events: >-
-          {{
-            lifecycle_barrier_event_records.results
-            | selectattr('item', 'equalto', 'workstation')
-            | map(attribute='content')
-            | first
-            | b64decode
-          }}
+          - hostvars.workstation.lifecycle_events is search('guest_configuration')
+          - hostvars.workstation.lifecycle_events is not search('container_transition')
       when: lifecycle_test_case == 'self_include'
       run_once: true
 
     - name: Mark all case-specific assertions complete
       ansible.builtin.debug:
         msg: "lifecycle_case_assertions_complete={{ lifecycle_test_case }}"
-      run_once: true
-
-    - name: Fail only after blocked target results were asserted
-      ansible.builtin.fail:
-        msg: >-
-          Barrier fixture published every targeted result before returning
-          the controlled {{ lifecycle_test_case }} failure.
-      when: >-
-        lifecycle_test_case
-        in ['barrier', 'execution_failure', 'compile_failure']
       run_once: true
