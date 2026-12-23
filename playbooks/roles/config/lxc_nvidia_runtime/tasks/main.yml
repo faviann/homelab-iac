@@ -44,36 +44,25 @@
         path: /tmp/nvidia-container-toolkit.gpgkey
         state: absent
 
-    # get_url cannot apply the signed-by transform, so curl stays. The
-    # transformed list is published only after the complete pipeline succeeds.
-    - name: Add NVIDIA Container Toolkit APT repository # noqa: command-instead-of-module
-      tags: lxc_nvidia_runtime_repository
-      ansible.builtin.shell: |
-        set -o errexit -o pipefail
-        repo=/etc/apt/sources.list.d/nvidia-container-toolkit.list
-        candidate=$(mktemp "${repo}.XXXXXX")
-        trap 'rm -f "$candidate"' EXIT
-        curl -fsSL {{ lxc_nvidia_runtime_repo_list_url }} \
-          | sed 's#deb https://#deb [signed-by={{ lxc_nvidia_runtime_keyring_path }}] https://#g' \
-          > "$candidate"
-        test -s "$candidate"
-        cmp -s "$candidate" "$repo" && exit 0
-        chmod 0644 "$candidate"
-        mv "$candidate" "$repo"
-        trap - EXIT
-        echo published
-      args:
-        executable: /bin/bash
+    # A script because get_url cannot apply the signed-by transform.
+    - name: Add NVIDIA Container Toolkit APT repository
+      ansible.builtin.command:
+        argv:
+          - bash
+          - -c
+          - "{{ lookup('ansible.builtin.file', 'publish_repository.sh') }}"
+          - publish-repository
+          - "{{ lxc_nvidia_runtime_repo_list_url }}"
+          - "{{ lxc_nvidia_runtime_keyring_path }}"
+          - "{{ lxc_nvidia_runtime_repo_list_path }}"
       register: _nvidia_repo_added
       changed_when: "'published' in _nvidia_repo_added.stdout_lines"
 
     # Must run before the toolkit install below; a handler would fire too late.
     - name: Update apt cache after adding NVIDIA repository # noqa: no-handler
-      tags: lxc_nvidia_runtime_repository
       ansible.builtin.apt:
         update_cache: true
       when: _nvidia_repo_added is changed
-      register: _nvidia_apt_cache_updated
 
     - name: Install NVIDIA Container Toolkit
       ansible.builtin.apt:
