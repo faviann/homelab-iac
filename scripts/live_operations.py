@@ -12,7 +12,8 @@ from dataclasses import dataclass
 class LiveOperation:
     playbook: str
     lock_class: str  # a key of live_execution.LOCK_CLASSES
-    # Unset, a playbook that reads the vault or connects over SSH fails at once.
+    # Unset, a playbook that reads the vault fails at once. An unset uses_ssh only
+    # skips the fleet-key check, and nothing reports it.
     uses_vault: bool = False
     uses_ssh: bool = False
     collections: tuple[str, ...] = ()

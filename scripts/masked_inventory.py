@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 
 import yaml
 
@@ -33,16 +34,30 @@ def mask_value(value: str) -> str:
     )
 
 
+def rendered(value: object) -> Iterator[str]:
+    """The value and every value nested in it, because rendering a mapping or a
+    sequence escapes the newlines inside."""
+    yield str(value)
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        for nested in value:
+            yield from rendered(nested)
+
+
 def mask_inventory(inventory: dict[str, object]) -> dict[str, object]:
     """Mask vault-derived values in one merged-host inventory."""
-    vault_values = tuple(
-        str(value)
+    vault_values = {
+        secret
         for key, value in inventory.items()
-        if key.startswith("vault_") and len(str(value)) >= 8
-    )
+        if key.startswith("vault_")
+        for secret in rendered(value)
+        if len(secret) >= 8
+    }
     return {
         key: mask_value(str(value))
-        if key.startswith("vault_") or any(secret in str(value) for secret in vault_values)
+        if key.startswith("vault_")
+        or any(secret in text for text in rendered(value) for secret in vault_values)
         else value
         for key, value in inventory.items()
     }
@@ -61,10 +76,11 @@ def main(host: str) -> int:
         output = yaml.safe_dump(
             mask_inventory(yaml.safe_load(merged)), allow_unicode=True, sort_keys=False
         )
+        with open(1, "w", encoding="utf-8", closefd=False) as stdout:
+            stdout.write(output)
     # An error, a traceback, or an interrupt can quote an unmasked value.
     except BaseException:
         return 1
-    print(output, end="")
     return 0
 
 

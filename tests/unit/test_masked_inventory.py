@@ -96,6 +96,12 @@ derived_sequence:
   - 7
 vault_short_value: Abc1234
 derived_short_value: prefix-Abc1234
+vault_key: "Line One 42\\nLine Two\\n"
+derived_key_in_a_mapping:
+  key: "Line One 42\\nLine Two\\n"
+vault_list:
+  - ListItem42
+derived_from_a_list_item: token=ListItem42
 """)
 
     assert masked_inventory.main("fixture_host") == 0
@@ -112,6 +118,10 @@ derived_short_value: prefix-Abc1234
         # A vault value under 8 characters is not looked for in other values.
         "vault_short_value": "aaa9999",
         "derived_short_value": "prefix-Abc1234",
+        "vault_key": r"aaaa·aaa·99\naaaa·aaa\n",
+        "derived_key_in_a_mapping": r"{'aaa':·'aaaa·aaa·99\aaaaa·aaa\a'}",
+        "vault_list": "['aaaaaaaa99']",
+        "derived_from_a_list_item": "aaaaa=aaaaaaaa99",
     }
     assert errors == ""
     assert uv.asked()[0] == INVENTORY_COMMAND
@@ -151,6 +161,22 @@ def test_the_command_discloses_nothing_when_it_fails_or_is_interrupted(
 
     assert (result.returncode, result.stdout, result.stderr) == (status, "", "")
     assert uv.asked()[0] == INVENTORY_COMMAND
+
+
+def test_output_that_cannot_be_written_fails_quietly(
+    uv: Uv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uv.prints("ordinary: visible\n")
+    monkeypatch.setenv("PYTHON", sys.executable)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    with open("/dev/full", "w") as full:
+        result = subprocess.run(
+            [REPO_ROOT / "inspect.sh", "vars", "fixture_host"],
+            stdout=full, stderr=subprocess.PIPE, text=True,
+        )
+
+    assert (result.returncode, result.stderr) == (1, "")
 
 
 @pytest.mark.parametrize(

@@ -377,15 +377,27 @@ def stage_fleet_key(home: Path, state: str) -> None:
         declared.write_text(f"{key_type} {material} operator@elsewhere\n\n", encoding="utf-8")
 
 
+# One run of the real command per lock class, each refused by the lock it must not share.
 @pytest.mark.parametrize(
-    ("command", "operation", "playbook", "reads_vault"),
+    ("command", "refused_by", "playbook", "reads_vault", "asks_proxmox"),
     [
-        ("inspect.sh", "credentials", "playbooks/validate-credentials.yml", True),
-        ("recover.sh", "proxmox-host-ssh", "playbooks/enroll-proxmox-host-ssh.yml", False),
+        (["inspect.sh", "connectivity", "--limit", "a b"], fcntl.LOCK_EX,
+         "playbooks/lab-connectivity.yml", False, False),
+        (["inspect.sh", "credentials"], fcntl.LOCK_EX,
+         "playbooks/validate-credentials.yml", True, False),
+        (["recover.sh", "ssh-keys", "--limit", "a b"], fcntl.LOCK_SH,
+         "playbooks/add-ssh-keys-to-lxcs.yml", False, True),
+        (["recover.sh", "proxmox-host-ssh"], fcntl.LOCK_SH,
+         "playbooks/enroll-proxmox-host-ssh.yml", False, False),
     ],
 )
 def test_the_lock_comes_before_reconciliation_and_reconciliation_before_ansible(
-    tmp_path: Path, command: str, operation: str, playbook: str, reads_vault: bool
+    tmp_path: Path,
+    command: list[str],
+    refused_by: int,
+    playbook: str,
+    reads_vault: bool,
+    asks_proxmox: bool,
 ) -> None:
     write_fleet_key(tmp_path)
     vault_password = tmp_path / ".ansible/vault-pass"
@@ -403,11 +415,11 @@ def test_the_lock_comes_before_reconciliation_and_reconciliation_before_ansible(
 
     def run() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [REPO_ROOT / command, operation], env=environment, capture_output=True, text=True
+            [REPO_ROOT / command[0], *command[1:]], env=environment, capture_output=True, text=True
         )
 
     with (tmp_path / ".ansible/homelab-iac-lifecycle.lock").open("a") as holder:
-        fcntl.flock(holder, fcntl.LOCK_EX)
+        fcntl.flock(holder, refused_by)
         refused = run()
     assert refused.returncode == 75
     assert f"pid={os.getpid()} worktree={os.getcwd()}" in refused.stderr
@@ -417,7 +429,8 @@ def test_the_lock_comes_before_reconciliation_and_reconciliation_before_ansible(
     assert result.returncode == 0, result.stdout + result.stderr
     reconciled, played = map(json.loads, record.read_text(encoding="utf-8").splitlines())
     assert reconciled[0] == ["python", "-m", "scripts.live_dependencies", "--playbook", playbook]
-    assert played[0][:2] == ["ansible-playbook", playbook]
+    assert played[0][: len(command)] == ["ansible-playbook", playbook, *command[2:]]
+    assert Path(environment["FAKE_SSH_ARGV"]).exists() == asks_proxmox
     assert played[1] == (str(vault_password) if reads_vault else None)
 
 
