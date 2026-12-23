@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
+from collections.abc import Iterator
 
 import yaml
 
@@ -32,28 +34,55 @@ def mask_value(value: str) -> str:
     )
 
 
-def main() -> int:
-    """Mask vault-derived values in one merged-host inventory document."""
-    inventory = yaml.safe_load(sys.stdin) or {}
-    if not isinstance(inventory, dict):
-        raise ValueError("merged inventory output must be a mapping")
+def rendered(value: object) -> Iterator[str]:
+    """The value and every value nested in it, because rendering a mapping or a
+    sequence escapes the newlines inside."""
+    yield str(value)
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        for nested in value:
+            yield from rendered(nested)
 
-    vault_values = tuple(
-        str(value)
+
+def mask_inventory(inventory: dict[str, object]) -> dict[str, object]:
+    """Mask vault-derived values in one merged-host inventory."""
+    vault_values = {
+        secret
         for key, value in inventory.items()
         if key.startswith("vault_")
-        and len(str(value)) >= 8
-    )
-    for key, value in inventory.items():
-        rendered_value = str(value)
-        if key.startswith("vault_") or any(
-            vault_value in rendered_value for vault_value in vault_values
-        ):
-            inventory[key] = mask_value(rendered_value)
+        for secret in rendered(value)
+        if len(secret) >= 8
+    }
+    return {
+        key: mask_value(str(value))
+        if key.startswith("vault_")
+        or any(secret in text for text in rendered(value) for secret in vault_values)
+        else value
+        for key, value in inventory.items()
+    }
 
-    yaml.safe_dump(inventory, sys.stdout, allow_unicode=True, sort_keys=False)
+
+def main(host: str) -> int:
+    """Print one host's complete masked variables, or nothing at all."""
+    try:
+        merged = subprocess.run(
+            ["uv", "run", "--locked", "ansible-inventory", "-i", "inventory/hosts.yml",
+             "-e", "@inventory/vault.yml", "--host", host, "--yaml"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        ).stdout
+        output = yaml.safe_dump(
+            mask_inventory(yaml.safe_load(merged)), allow_unicode=True, sort_keys=False
+        )
+        with open(1, "w", encoding="utf-8", closefd=False) as stdout:
+            stdout.write(output)
+    # An error, a traceback, or an interrupt can quote an unmasked value.
+    except BaseException:
+        return 1
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1]))

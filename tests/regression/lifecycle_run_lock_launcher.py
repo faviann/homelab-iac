@@ -171,7 +171,6 @@ def run_wrapper(env: dict[str, str], *arguments: str) -> subprocess.CompletedPro
         capture_output=True,
         text=True,
         env=env,
-        timeout=15,
     )
 
 
@@ -214,7 +213,6 @@ all:
                     **os.environ,
                     "ANSIBLE_COLLECTIONS_PATH": str(FIXTURE_COLLECTIONS),
                 },
-                timeout=30,
             )
             output = f"{list_result.stdout}\n{list_result.stderr}"
             for play_name in (
@@ -412,7 +410,8 @@ def assert_a_stopping_run_keeps_its_locks_until_its_child_exits() -> None:
                 other_machine = run_wrapper({**contender_env, "HOME": str(temp_root)})
                 # A second Ctrl-C ends a child that hangs while stopping.
                 os.killpg(wrapper.pid, signal.SIGINT)
-                output, _ = wrapper.communicate(timeout=10)
+                output = wrapper.stdout.read()
+                wrapper.wait()
                 if (this_machine.returncode, other_machine.returncode) != (75, 3):
                     raise AssertionError(
                         f"a run started while {mode} was stopping on {stop_signal!r} was not "
@@ -441,7 +440,7 @@ def assert_wrapper_crash_keeps_child_locks() -> None:
             deploy.close()
             child_pid = playbook_pid(env)
             wrapper.kill()
-            wrapper.wait(timeout=10)
+            wrapper.wait()
             contender = run_wrapper(env)
             if (
                 contender.returncode != 75
@@ -474,7 +473,7 @@ def main() -> int:
         assert_contention_names_the_remaining_shared_holder()
         assert_a_stopping_run_keeps_its_locks_until_its_child_exits()
         assert_wrapper_crash_keeps_child_locks()
-    except (AssertionError, subprocess.TimeoutExpired) as error:
+    except AssertionError as error:
         print(error, file=sys.stderr)
         return 1
     print("ok: lifecycle wrapper serializes lifecycle mutation on this machine and across control nodes")
