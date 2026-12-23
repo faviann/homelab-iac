@@ -12,8 +12,7 @@ so the two ownership models never overlap and neither needs suppression.
 
 Fast path (default) — routine agent iteration:
   the semantic lifecycle facade matrix (planning, lifecycle intent,
-  persistent destructive policy, result classification, controlled
-  execution outcomes) plus the targeted lifecycle planning barrier.
+  result classification, controlled execution outcomes) plus the targeted lifecycle planning barrier.
 Full path (--full) — completion checks before handoff:
   everything the fast path covers, plus the remaining lifecycle seams,
   including slow host-configuration idempotence sequencing and the real

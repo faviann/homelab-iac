@@ -307,19 +307,9 @@ Note that the specific `~/.local/state/collie` and `~/.local/state/opencode` chi
 
 ## Rebuilding the LXC
 
-### The planner cannot be asked for a rebuild
+### Destroy it by hand
 
-`proxmox_lxc_lifecycle/tasks/decide.yml` computes `rebuild_required` as a release mismatch **and** `proxmox_lxc_rebuild_on_release_mismatch`. There is no manual override. When the guest release already matches the ostemplate — the normal case — setting both destructive policy flags to `true` still yields a `provision` transition and destroys nothing.
-
-So destroy the container out-of-band, in the Proxmox web UI. With it absent, the planner emits the ordinary create path:
-
-```
-container_transition: provision
-destructive: false
-reason: "Container is absent from Proxmox, so it will be provisioned."
-```
-
-Both policy flags stay `false` and nothing needs authorizing or restoring afterwards.
+Ansible never destroys an LXC ([ADR-0025](adr/0025-never-destroy-an-lxc-from-ansible.md)). Destroy the container in the Proxmox web UI. The next run finds it absent and creates it.
 
 **`/ephemeral` is not at risk.** `mp2: "/ephemeral,mp=/ephemeral"` is a Proxmox host path, not a container-owned volume, so destroy cannot reclaim it. `mp0` belongs to container 200, so "Destroy unreferenced disks owned by guest" leaves it alone too. The safeguard that matters is confirming you are destroying **vmid 306 / `workstation`**.
 
@@ -389,12 +379,11 @@ preservation and the control-plane identity to prove runtime reuse.
 
 Not from the workstation. The container is replaced, so anything running inside it dies with it, including the Ansible run. Rebuild from the bootstrap node through [the recipe](bootstrap-node.md#the-recipe).
 
-The manual destroy skips the cleanup that `provision.yml` performs on the planner's rebuild path, so do it yourself on the bootstrap node, as root in its checkout:
+Clear what the bootstrap node remembers about the old container, as root in its checkout:
 
 ```bash
 cd /root/homelab-iac
 rm -f .ansible/cache/*_workstation
-ssh-keygen -R workstation && ssh-keygen -R workstation.faviann.vms
 ```
 
 Then start the routine unit with a full pushed SHA, as the recipe shows. The container is absent when the run starts, so the busy check does not apply and the run applies everything, the end-of-run reboot included.

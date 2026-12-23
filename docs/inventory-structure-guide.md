@@ -159,6 +159,36 @@ proxmox_lxc_overrides:
 This is the preferred way to do a Debian release canary. The per-host override is merged after
 the global defaults, so it only affects the selected host.
 
+The template applies only when an LXC is created. Changing it does nothing to an existing LXC
+until you replace that LXC.
+
+## Replacing or Removing an LXC
+
+Ansible creates and updates LXCs but never destroys one
+([ADR-0025](adr/0025-never-destroy-an-lxc-from-ansible.md)). You destroy it by hand in Proxmox.
+Destroying an LXC deletes its root disk. Host paths mounted into it stay.
+
+To replace an LXC, for example with a newer Debian release:
+
+1. Set its `ostemplate` as shown above, and merge the change. Confirm the template exists on
+   the Proxmox host.
+2. Stop whatever writes to the LXC's root disk, then copy off anything you need that lives
+   only there.
+3. Destroy the LXC in Proxmox. Check the VMID first.
+4. Delete the old guest's cached facts from the checkout you deploy from:
+   `rm -f .ansible/cache/*_<host>`.
+5. Run `./run.sh --limit <host>`, which creates the LXC and configures it.
+6. Check its services before you start the next LXC.
+
+A nightly deploy that starts after step 3 also recreates the LXC. Replace the workstation from
+the bootstrap node, and the bootstrap node from the workstation. For the workstation, follow
+[Rebuilding the LXC](workstation-persistent-state.md#rebuilding-the-lxc).
+
+To remove an LXC for good:
+
+1. Delete its inventory entry, and merge the change. Otherwise the next deploy recreates it.
+2. Destroy the LXC in Proxmox. Check the VMID first.
+
 ## Validation and Safety
 
 Fleet preflight validates identities before per-LXC lifecycle planning to prevent accidental overwrites:

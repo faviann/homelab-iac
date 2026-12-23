@@ -48,7 +48,7 @@ _Avoid_: Run mode, lifecycle hint
 A lifecycle run that reconciles both LXC infrastructure and guest configuration. It may start an existing stopped LXC, because guest configuration needs it running.
 
 **Provision-only lifecycle**:
-A lifecycle run that reconciles LXC existence and managed host configuration without guest configuration. It starts an LXC it creates or rebuilds, but leaves an existing stopped LXC stopped.
+A lifecycle run that reconciles LXC existence and managed host configuration without guest configuration. It starts an LXC it creates, but leaves an existing stopped LXC stopped.
 _Avoid_: Create-only, ensure-running lifecycle
 
 **Configure-only lifecycle**:
@@ -78,7 +78,7 @@ A point-in-time record of one LXC's actual state on Proxmox, compared with its L
 _Avoid_: Validation result, validation snapshot
 
 **LXC lifecycle plan**:
-The validated, unexecuted set of transitions that would bring one targeted LXC from its observed state to its LXC contract, including any destructive transition and the reason for it. A plan belongs only to the run that made it.
+The validated, unexecuted set of transitions that would bring one targeted LXC from its observed state to its LXC contract, and the reason for it. A plan belongs only to the run that made it.
 _Avoid_: Action list, task list
 
 **Lifecycle planning barrier**:
@@ -86,7 +86,7 @@ The guarantee that no lifecycle action starts until every targeted LXC has a val
 _Avoid_: Validation gate
 
 **Lifecycle policy**:
-The persistent inventory rules, set by the operator, that decide whether drift may produce a destructive transition such as a rebuild or removal, and how strictly mismatches fail planning. When the policy authorizes a destructive transition, the plan runs with no per-run confirmation.
+The persistent inventory rules, set by the operator, that decide how strictly mismatches fail planning.
 _Avoid_: Approval, confirmation
 
 **LXC lifecycle result**:

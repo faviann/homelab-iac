@@ -256,8 +256,6 @@
                   )
                 ),
                 'runtime_state': by_vmid.status | default('unknown') if matches else ('unknown' if conflict else 'absent'),
-                'actual_release': '',
-                'release_probe_state': 'unavailable' if matches else ('not_applicable' if conflict else 'absent'),
                 'common_observation': true,
                 'preflight_problems': proxmox_fleet_preflight_problems
               } -%}

@@ -1,16 +1,4 @@
 ---
-# community.proxmox.proxmox can report ok while the guest survives, so the
-# post-action observation, not the plan, decides whether removal happened.
-- name: Fail a removal that left the container in place
-  ansible.builtin.fail:
-    msg: >-
-      Lifecycle removal of {{ inventory_hostname }} left the container
-      {{ proxmox_lxc_lifecycle_observation_after.runtime_state }}; expected absent.
-  when:
-    - not ansible_check_mode
-    - proxmox_lxc_lifecycle_plan.container_transition == 'remove'
-    - proxmox_lxc_lifecycle_observation_after.runtime_state != 'absent'
-
 - name: Build lifecycle result payload from the semantic plan
   ansible.builtin.set_fact:
     lxc_lifecycle_result: >-
@@ -21,16 +9,6 @@
       {%-   set status = 'validated' -%}
       {%- elif ansible_check_mode -%}
       {%-   set status = 'checked' -%}
-      {%- elif proxmox_lxc_lifecycle_plan.container_transition == 'remove' -%}
-      {%-   set status = 'removed' -%}
-      {%- elif proxmox_lxc_lifecycle_plan.container_transition == 'none'
-              and after.runtime_state == 'absent' -%}
-      {%-   set status = 'absent' -%}
-      {%- elif proxmox_lxc_lifecycle_plan.container_transition == 'none'
-              and not (proxmox_lxc_lifecycle_plan.reconcile_host_config | bool)
-              and not (proxmox_lxc_lifecycle_plan.restore_guest_access | bool)
-              and not (proxmox_lxc_lifecycle_plan.configure_guest | bool) -%}
-      {%-   set status = 'skipped' -%}
       {%- elif lxc_lifecycle_result.intent == 'provision_only' -%}
       {%-   set status = 'ensured' -%}
       {%- else -%}
@@ -42,22 +20,13 @@
           'plan': proxmox_lxc_lifecycle_plan,
           'outcome': {
             'status': status,
-            'reason': proxmox_lxc_lifecycle_plan.reason,
-            'rebuilt': proxmox_lifecycle_rebuilt | bool
+            'reason': proxmox_lxc_lifecycle_plan.reason
           },
           'observations': {
             'before': lxc_lifecycle_result.observations.before,
             'after': after
           }
         }
-      }}
-    proxmox_lxc_rebuilt: "{{ proxmox_lifecycle_rebuilt | bool }}"
-    lxc_lifecycle_skip_host: >-
-      {{
-        proxmox_lxc_lifecycle_plan.container_transition == 'none'
-        and not (proxmox_lxc_lifecycle_plan.reconcile_host_config | bool)
-        and not (proxmox_lxc_lifecycle_plan.restore_guest_access | bool)
-        and not (proxmox_lxc_lifecycle_plan.configure_guest | bool)
       }}
 
 - name: Report lifecycle outcome

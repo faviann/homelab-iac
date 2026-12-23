@@ -31,7 +31,6 @@
                 )
               }}
             reason: "{{ proxmox_lxc_lifecycle_plan.reason }}"
-            rebuilt: false
           observations:
             before: "{{ proxmox_lxc_lifecycle_observation_before }}"
             after: "{{ proxmox_lxc_lifecycle_observation_before }}"
@@ -65,7 +64,6 @@
       outcome:
         status: planning_failed
         reason: "{{ proxmox_lifecycle_planning_problem }}"
-        rebuilt: false
       observations:
         before: "{{ proxmox_lxc_lifecycle_observation_before | default({}) }}"
         after: "{{ proxmox_lxc_lifecycle_observation_before | default({}) }}"

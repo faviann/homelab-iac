@@ -25,7 +25,6 @@ def main() -> int:
         state_dir = Path(temp_dir)
         for vmid in (7201, 7202):
             (state_dir / f"{vmid}.state").write_text("absent", encoding="utf-8")
-            (state_dir / f"{vmid}.release").write_text("12", encoding="utf-8")
             (state_dir / f"{vmid}.events").write_text("", encoding="utf-8")
             (state_dir / f"{vmid}.conf").write_text("", encoding="utf-8")
 
@@ -85,7 +84,6 @@ def main() -> int:
             "container_transition",
             "host_reconciliation",
             "runtime_refresh",
-            "release_refresh",
             "access_restoration",
         }
         wiring_tasks = (

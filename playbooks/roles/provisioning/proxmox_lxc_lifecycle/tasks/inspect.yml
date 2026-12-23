@@ -21,28 +21,6 @@
           else 'unknown'
         )
       }}
-    proxmox_lifecycle_actual_release: >-
-      {{
-        (
-          lxc_validation_results[inventory_hostname].actual_release
-          if (
-            lxc_validation_results is defined
-            and inventory_hostname in lxc_validation_results
-          )
-          else ''
-        )
-      }}
-    proxmox_lifecycle_release_probe_state: >-
-      {{
-        (
-          lxc_validation_results[inventory_hostname].release_probe_state
-          if (
-            lxc_validation_results is defined
-            and inventory_hostname in lxc_validation_results
-          )
-          else 'unavailable'
-        )
-      }}
 
 - name: Reject incomplete or target-specific fleet preflight observations
   ansible.builtin.fail:
@@ -72,16 +50,14 @@
   ansible.builtin.include_tasks: observe_runtime_state.yml
   when:
     - not (proxmox_fleet_preflight_enabled | bool)
-    - proxmox_lifecycle_release_probe_state == 'unavailable'
+    - proxmox_lifecycle_observation | length == 0
 
 - name: Adopt the local LXC observation for legacy direct-role callers
   ansible.builtin.set_fact:
     proxmox_lifecycle_runtime_state: "{{ proxmox_lifecycle_observed_runtime_state }}"
     proxmox_lifecycle_observation: >-
       {{
-        proxmox_lifecycle_observation
-        if proxmox_lifecycle_observation | length > 0
-        else {
+        {
           'status': 'ok',
           'type': 'absent_ok' if proxmox_lifecycle_observed_runtime_state == 'absent' else 'match_ok',
           'message': (
@@ -94,16 +70,9 @@
       }}
   when:
     - not (proxmox_fleet_preflight_enabled | bool)
-    - proxmox_lifecycle_release_probe_state == 'unavailable'
-
-- name: Observe the current guest release when required
-  ansible.builtin.include_tasks: observe_release.yml
-  vars:
-    proxmox_lifecycle_release_observation_refresh: false
+    - proxmox_lifecycle_observation | length == 0
 
 - name: Record pre-action lifecycle observation
   ansible.builtin.set_fact:
     proxmox_lxc_lifecycle_observation_before:
       runtime_state: "{{ proxmox_lifecycle_runtime_state }}"
-      release: "{{ proxmox_lifecycle_actual_release }}"
-      release_probe_state: "{{ proxmox_lifecycle_release_probe_state }}"

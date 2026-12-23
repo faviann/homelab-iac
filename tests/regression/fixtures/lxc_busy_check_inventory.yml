@@ -2,9 +2,8 @@
 # Each host carries protected stacks (busy_check_fixture_stacks entries with a
 # check) and one ordinary stack, plain. busy_check_fixture_files adds repo
 # files after those are written. busy_check_expected_deferrals lists the
-# deferral-file lines the host must produce. busy_check_removed plans the
-# host's removal instead of its configuration. A host-level probe touches
-# <host>.probed in the state directory before it answers.
+# deferral-file lines the host must produce. A host-level probe
+# touches <host>.probed in the state directory before it answers.
 all:
   vars:
     proxmox_api_host: localhost
@@ -33,8 +32,6 @@ all:
         proxmox_lifecycle_intent: full
         proxmox_lifecycle_policy:
           strict_validation: false
-          rebuild_on_release_mismatch: false
-          allow_destructive_transitions: false
         proxmox_fleet_observation_override:
           containers:
             - {vmid: 7301, name: busy-host, status: running}
@@ -43,13 +40,11 @@ all:
             - {vmid: 7304, name: undeclared-host, status: running}
             - {vmid: 7305, name: override-host, status: running}
             - {vmid: 7306, name: invalid-host, status: running}
-            - {vmid: 7307, name: remove-host, status: running}
             - {vmid: 7308, name: probe-busy-host, status: running}
             - {vmid: 7309, name: probe-idle-host, status: running}
             - {vmid: 7310, name: probe-failing-host, status: running}
             - {vmid: 7311, name: self-include-host, status: running}
         proxmox_lxc:
-          state: "{{ 'absent' if busy_check_removed else 'present' }}"
           vmid: "{{ busy_check_vmid }}"
           hostname: "{{ inventory_hostname | replace('_', '-') }}"
           node: pve-a
@@ -72,7 +67,6 @@ all:
         lxc_docker_env_shared_mount_source: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/shared"
         busy_check_fixture_files: []
         busy_check_expected_deferrals: []
-        busy_check_removed: false
       hosts:
         busy_host:
           busy_check_vmid: 7301
@@ -123,17 +117,6 @@ all:
           busy_check_expected_deferrals:
             - "invalid_host/template-app: check failed (compose.x-busy-check:
               x-busy-check is not supported in a template (compose.override.yaml.j2))"
-        # Removal retires the LXC, so a busy stack must not hold it back.
-        remove_host:
-          busy_check_vmid: 7307
-          busy_check_removed: true
-          proxmox_lifecycle_policy:
-            strict_validation: false
-            rebuild_on_release_mismatch: false
-            allow_destructive_transitions: true
-          busy_check_fixture_stacks:
-            remove-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
-          lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/remove_host.probed; exit 1"
         # Without Docker, so a probe gated on docker_enabled would not run.
         probe_busy_host:
           busy_check_vmid: 7308

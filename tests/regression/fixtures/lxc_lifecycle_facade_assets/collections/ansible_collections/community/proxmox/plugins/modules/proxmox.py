@@ -49,23 +49,16 @@ module = AnsibleModule(
 )
 
 REAL_ROLES = os.environ.get("LIFECYCLE_WIRING_REAL_ROLES") == "1"
-RUNTIME_TRANSITIONS = {"started": "running", "stopped": "stopped"}
 
-if (module.params["state"] in RUNTIME_TRANSITIONS or REAL_ROLES) and not module.check_mode:
+if (module.params["state"] == "started" or REAL_ROLES) and not module.check_mode:
     state_dir = Path(os.environ["LIFECYCLE_TEST_STATE_DIR"])
     vmid = module.params["vmid"]
     if module.params["state"] == "started":
         event = "container_transition"
-    elif REAL_ROLES:
-        event = "api_reconciliation"
+        (state_dir / f"{vmid}.state").write_text("running", encoding="utf-8")
     else:
-        event = None
-    if event:
-        with (state_dir / f"{vmid}.events").open("a", encoding="utf-8") as events:
-            events.write(f"{event}\n")
-    if module.params["state"] in RUNTIME_TRANSITIONS:
-        (state_dir / f"{vmid}.state").write_text(
-            RUNTIME_TRANSITIONS[module.params["state"]], encoding="utf-8"
-        )
+        event = "api_reconciliation"
+    with (state_dir / f"{vmid}.events").open("a", encoding="utf-8") as events:
+        events.write(f"{event}\n")
 
 module.exit_json(changed=True)

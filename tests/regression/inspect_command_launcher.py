@@ -413,10 +413,10 @@ def assert_operations_route_through_shared_live_execution() -> None:
         ("containers", (), "playbooks/proxmox_api_check.yml", "localhost", ()),
         (
             "plan",
-            ("--limit", "target_conflict,release_problem"),
+            ("--limit", "target_conflict,removal_request"),
             "playbooks/validate-infrastructure.yml",
-            "target_conflict,release_problem",
-            ("--limit", "target_conflict,release_problem", "--check"),
+            "target_conflict,removal_request",
+            ("--limit", "target_conflict,removal_request", "--check"),
         ),
         (
             "probe",
@@ -721,7 +721,7 @@ all:
             or any(path in server.requested_paths for path in LXC_API_PATHS)
         ):
             raise AssertionError(f"containers accepted an incomplete observation:\n{output}")
-    elif result.returncode != 0 or "5105" not in output or "release-problem" not in output:
+    elif result.returncode != 0 or "5105" not in output or "removal-request" not in output:
         raise AssertionError(f"containers omitted the unreserved node container:\n{output}")
     for credential_value in (
         CONTROLLED_API_USER,
@@ -817,7 +817,7 @@ def assert_public_plan_fails_before_effects_when_proxmox_trust_is_missing() -> N
             result = run_inspect(
                 "plan",
                 "--limit",
-                "target_conflict,release_problem",
+                "target_conflict,removal_request",
                 env=env,
             )
         lifecycle_observation_reached = observation.with_suffix(".calls").exists()

@@ -122,13 +122,11 @@
           - proxmox_lxc_contract.host_config.rootfs_size_gb == 16
         fail_msg: "Host-config slice did not capture all managed host-side desired state"
 
-    - name: Assert guest-bootstrap slice and derived metadata
+    - name: Assert guest-bootstrap slice
       ansible.builtin.assert:
         that:
           - proxmox_lxc_contract.guest_bootstrap.pubkey == 'ssh-ed25519 AAAATEST contract@test'
-          - proxmox_lxc_contract.derived_metadata.desired_debian_release == '12'
-          - proxmox_lxc_contract.derived_metadata.desired_debian_release_candidates == ['12']
-        fail_msg: "Guest-bootstrap slice or derived release metadata was wrong"
+        fail_msg: "Guest-bootstrap slice was wrong"
 
 # The inputs above just compiled successfully and only the guest-bootstrap key
 # differs in these inputs. Play 1's facts persist on localhost, but the compiler
