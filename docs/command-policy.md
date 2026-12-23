@@ -52,6 +52,11 @@ It resolves a conflicted `inventory/vault.yml` from git's index versions and
 fails without writing when any top-level key conflicts. The caller stages the
 result.
 
+The `none` lock class means that `./vault.sh` takes none of the live locks. A
+`./vault.sh` operation that changes the vault locks the vault of its own
+checkout from its first read until it publishes. A second change started
+meanwhile exits `1` and changes nothing.
+
 ### Grammar
 
 ```text
