@@ -19,11 +19,8 @@ import pytest
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 
-# Both discriminate on elapsed time, so nothing else may run beside them.
-TIMING_SENSITIVE = {
-    "lifecycle_run_lock_launcher.py",
-    "proxmox_lxc_host_config_readiness_deadline_launcher.py",
-}
+# Discriminates on elapsed time, so nothing else may run beside it.
+TIMING_SENSITIVE = {"lifecycle_run_lock_launcher.py"}
 
 
 @pytest.mark.parametrize(

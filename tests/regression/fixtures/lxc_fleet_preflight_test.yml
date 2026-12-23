@@ -1,31 +1,24 @@
 ---
-- name: Exercise fleet preflight through the lifecycle facade
-  hosts: lxcs
+# Each play is one targeted set with its own cause. The launcher's API double
+# denies the audit permission of access_target alone.
+- name: Report identity conflicts and unusable observations to the targets that own them
+  hosts: target_conflict,conflict_peer,hostname_conflict,observed_conflict,observed_name_conflict,paused_guest
   connection: local
   gather_facts: false
-  tasks:
-    - name: Invoke the lifecycle facade
-      block:
-        - name: Plan the targeted LXC lifecycle
-          ansible.builtin.include_role:
-            name: provisioning/proxmox_lxc_lifecycle
-            tasks_from: plan
-      rescue:
-        - name: Capture the observable fleet preflight failure
-          ansible.builtin.set_fact:
-            fleet_observed_failure: "{{ ansible_failed_result.msg }}"
+  tasks: &fleet_preflight_tasks
+    - name: Plan the targeted LXC lifecycle
+      ansible.builtin.include_role:
+        name: provisioning/proxmox_lxc_lifecycle
+        tasks_from: plan
 
     - name: Assert the planner reached its expected outcome
       ansible.builtin.assert:
         that:
-          - fleet_observed_failure is not defined
           - lxc_lifecycle_result.outcome.status == fleet_expected_status | default('validated')
-
-    - name: Assert successful planners consumed the common observation
-      ansible.builtin.assert:
-        that:
-          - lxc_lifecycle_result.observations.before.runtime_state == 'stopped'
-      when: fleet_expected_status is not defined
+          - fleet_expected_status_fragment | default('') in lxc_lifecycle_result.outcome.reason
+          - >-
+            fleet_expected_status is defined
+            or lxc_lifecycle_result.observations.before.runtime_state == 'stopped'
 
     # Structured ownership, not message text, decides which target a problem
     # fails; each conflict must be owned by its own target. Problem records live
@@ -50,12 +43,6 @@
       when: hostvars[item].fleet_expected_owned_problem is defined
       run_once: true
 
-    - name: Assert the result names its cause
-      ansible.builtin.assert:
-        that:
-          - fleet_expected_status_fragment in lxc_lifecycle_result.outcome.reason
-      when: fleet_expected_status_fragment is defined
-
     - name: Assert shared problems have no causative target hosts
       ansible.builtin.assert:
         that:
@@ -68,3 +55,55 @@
             | length == 0
       when: fleet_expected_shared_problem | default(false) | bool
       run_once: true
+
+- name: Observe permitted targets through one listing
+  hosts: target_a,target_b
+  connection: local
+  gather_facts: false
+  vars:
+    proxmox_fleet_observation_override:
+  tasks: *fleet_preflight_tasks
+
+- name: Fail every target when one lacks audit permission
+  hosts: access_target,access_peer
+  connection: local
+  gather_facts: false
+  vars:
+    proxmox_fleet_observation_override:
+  tasks: *fleet_preflight_tasks
+
+- name: Fail a permitted target when the listing fails
+  hosts: listing_target
+  connection: local
+  gather_facts: false
+  environment:
+    LIFECYCLE_PROXMOX_OBSERVATION: "{{ fleet_failing_observation }}"
+  vars:
+    proxmox_fleet_observation_override:
+  tasks: *fleet_preflight_tasks
+
+- name: Exercise the fleet preflight role interface directly
+  hosts: compiled_identity_target
+  connection: local
+  gather_facts: false
+  vars:
+    proxmox_fleet_managed_hosts:
+      - compiled_identity_target
+    proxmox_fleet_observation_override:
+      containers:
+        - vmid: 6902
+          name: compiled-identity
+          status: running
+  tasks:
+    - name: Invoke fleet preflight without the lifecycle facade
+      ansible.builtin.include_role:
+        name: provisioning/proxmox_lxc_fleet_preflight
+
+    - name: Assert preflight honors the compiled identity
+      ansible.builtin.assert:
+        that:
+          - proxmox_fleet_identity_reservations[inventory_hostname].vmid == 6902
+          - proxmox_fleet_identity_reservations[inventory_hostname].hostname == 'compiled-identity'
+          - >-
+            proxmox_fleet_target_observations[inventory_hostname]
+            == {'status': 'ok', 'message': '', 'runtime_state': 'running'}

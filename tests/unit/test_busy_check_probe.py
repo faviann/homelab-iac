@@ -25,13 +25,13 @@ esac
 """
 
 
-def probe(tmp_path: Path, *command: str, **state: str) -> str:
+def probe(tmp_path: Path, *command: str, limit: str = "60", **state: str) -> str:
     docker = tmp_path / "docker"
     docker.write_text(MOCK_DOCKER)
     docker.chmod(0o755)
     env = {"DEPLOYED": "c1", "RUNNING": "c1", "DOCKER_DOWN": ""} | state
     result = subprocess.run(
-        ["sh", "-c", PROBE.read_text(), "busy-check", "app", "worker", "1", *command],
+        ["sh", "-c", PROBE.read_text(), "busy-check", "app", "worker", limit, *command],
         env=os.environ | env | {"PATH": f"{tmp_path}:{os.environ['PATH']}"},
         capture_output=True,
         text=True,
@@ -46,7 +46,7 @@ def probe(tmp_path: Path, *command: str, **state: str) -> str:
         (["true"], {}, "idle\n"),
         (["false"], {}, "busy\n"),
         (["sh", "-c", "echo broken >&2; exit 3"], {}, "check_failed\nexited 3: broken\n"),
-        (["sleep", "30"], {}, "check_failed\ntimed out after 1s\n"),
+        (["sleep", "30"], {"limit": "1"}, "check_failed\ntimed out after 1s\n"),
         (["true"], {"RUNNING": ""}, "check_failed\nservice not running\n"),
         (["true"], {"DEPLOYED": "", "RUNNING": ""}, "not_deployed\nnothing deployed\n"),
         (["true"], {"DOCKER_DOWN": "1"}, "check_failed\ndocker error: no daemon\n"),
