@@ -35,6 +35,29 @@ def test_a_proxmox_that_never_answers_stops_the_run_and_the_connection(
     assert not Path(f"/proc/{pid_file.read_text().strip()}").exists()
 
 
+def test_ctrl_c_while_connecting_ends_the_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ssh ignores Ctrl-C itself, so the wrapper has to end it."""
+    ssh = tmp_path / "ssh"
+    ssh.write_text("#!/bin/bash\nexec sleep 60\n", encoding="utf-8")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(live_execution, "FLEET_RELEASE_TIMEOUT_SECONDS", 1)
+    started = []
+
+    def interrupted(connection: subprocess.Popen[bytes]) -> None:
+        started.append(connection)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(live_execution, "await_fleet_lock", interrupted)
+
+    with pytest.raises(KeyboardInterrupt), live_execution.fleet_lock():
+        pytest.fail("the lock was granted")
+
+    assert started[0].poll() is not None
+
+
 def test_the_fleet_lock_outlives_the_wrappers_hold_while_a_playbook_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

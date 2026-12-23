@@ -102,7 +102,6 @@ def await_fleet_lock(ssh: subprocess.Popen[bytes]) -> None:
     output = b""
     while not output.endswith(b"acquired\n"):
         if not select.select([ssh.stdout], [], [], FLEET_LOCK_TIMEOUT_SECONDS)[0]:
-            ssh.kill()
             reason = f"no answer within {FLEET_LOCK_TIMEOUT_SECONDS}s"
             break
         chunk = ssh.stdout.read(4096)
@@ -126,6 +125,11 @@ def await_fleet_lock(ssh: subprocess.Popen[bytes]) -> None:
     refuse(1, f"proxmox: lock check failed ({reason}); this run not started")
 
 
+def ignore_stop_signals() -> None:
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_IGN)
+
+
 @contextlib.contextmanager
 def fleet_lock() -> Iterator[None]:
     holder = f"{hostname()} pid {os.getpid()} since {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
@@ -135,7 +139,9 @@ def fleet_lock() -> Iterator[None]:
         f" || {{ s=$?; cat {FLEET_HOLDER_FILE} 2>/dev/null; exit $s; }}"
     )
     # Popen closes every other descriptor in the child, so a hung ssh cannot keep
-    # the machine-local lock.
+    # the machine-local lock. Ctrl-C and `systemctl stop` signal ssh along with the
+    # playbook. ssh leaves an ignored signal ignored, so the lock outlasts the
+    # playbook's cleanup.
     ssh = subprocess.Popen(
         [
             "ssh", "-F", "none", "-i", str(FLEET_STATE / "ssh/proxmox_lxc"), "-p", "22",
@@ -150,9 +156,14 @@ def fleet_lock() -> Iterator[None]:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         bufsize=0,
+        preexec_fn=ignore_stop_signals,
     )
     try:
-        await_fleet_lock(ssh)
+        try:
+            await_fleet_lock(ssh)
+        except BaseException:
+            ssh.kill()
+            raise
         os.set_inheritable(ssh.stdin.fileno(), True)
         yield
     finally:

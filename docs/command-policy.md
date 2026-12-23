@@ -147,8 +147,10 @@ over an SSH session with the fleet key until `ansible-playbook` exits. The
 holder writes `<hostname> pid <pid> since <utc>` to
 `/run/homelab-lifecycle.holder` there. A signal to the wrapper alone, such as
 `kill -9 <pid>`, does not release the fleet lock while `ansible-playbook`
-runs. Ctrl-C reaches the SSH session too and releases it. The `exclusive-local` class takes
-only the machine-local lock, because `./recover.sh proxmox-host-ssh` enrolls
+runs. Neither does Ctrl-C or `systemctl stop`: the lock ends when the playbook
+has exited, its cleanup included. A playbook that hangs while it stops keeps
+the lock, and runs on every control node exit `3` until it ends. A second
+Ctrl-C ends it. The `exclusive-local` class takes only the machine-local lock, because `./recover.sh proxmox-host-ssh` enrolls
 the trust the fleet lock needs (ADR-0024).
 
 The lock gates whether a live run may start and is held for its duration.

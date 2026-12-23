@@ -48,23 +48,21 @@ import json
 import os
 import signal
 import sys
-import time
 from pathlib import Path
 
 arguments = sys.argv[1:]
 with open(os.environ["LIFECYCLE_TEST_CAPTURE"] + ".uv-calls", "a", encoding="utf-8") as calls:
     calls.write(" ".join(arguments) + "\\n")
 
-def finish_cleanup(*_):
-    time.sleep(0.5)
-    print("cleaned up", flush=True)
-    raise SystemExit(130)
-
+# Hangs while stopping, until a second signal.
 def hold():
-    signal.signal(signal.SIGINT, finish_cleanup)
+    stop_signals = {signal.SIGINT, signal.SIGTERM}
+    signal.pthread_sigmask(signal.SIG_BLOCK, stop_signals)
     print("holding", flush=True)
-    while True:
-        signal.pause()
+    signal.sigwait(stop_signals)
+    print("cleaning up", flush=True)
+    signal.sigwait(stop_signals)
+    raise SystemExit(130)
 
 mode = os.environ["LIFECYCLE_TEST_MODE"]
 if "ansible-playbook" not in arguments:
@@ -393,22 +391,42 @@ def assert_contention_names_the_remaining_shared_holder() -> None:
                 )
 
 
-def assert_interrupt_lets_the_child_finish_then_releases_the_locks() -> None:
-    for mode, expected_status in (("hold-reconcile", 130), ("hold", 1)):
+def assert_a_stopping_run_keeps_its_locks_until_its_child_exits() -> None:
+    cases = (
+        # what holds, how the run is stopped, the wrapper's status
+        ("hold-reconcile", signal.SIGINT, 130),
+        ("hold", signal.SIGINT, 1),
+        # As `systemctl stop` does, this ends the wrapper before its playbook.
+        ("hold", signal.SIGTERM, -signal.SIGTERM),
+    )
+    for mode, stop_signal, expected_status in cases:
         with tempfile.TemporaryDirectory(prefix="lifecycle-wrapper-interrupt-") as temp_dir:
-            env = wrapper_environment(Path(temp_dir))
+            temp_root = Path(temp_dir)
+            env = wrapper_environment(temp_root)
+            contender_env = {**env, "LIFECYCLE_TEST_CAPTURE": str(temp_root / "contender.json")}
             with holding_run(env, mode=mode) as wrapper:
+                os.killpg(wrapper.pid, stop_signal)
+                if wrapper.stdout.readline() != "cleaning up\n":
+                    raise AssertionError(f"{mode} did not start its cleanup on {stop_signal!r}")
+                this_machine = run_wrapper(contender_env)
+                other_machine = run_wrapper({**contender_env, "HOME": str(temp_root)})
+                # A second Ctrl-C ends a child that hangs while stopping.
                 os.killpg(wrapper.pid, signal.SIGINT)
                 output, _ = wrapper.communicate(timeout=10)
+                if (this_machine.returncode, other_machine.returncode) != (75, 3):
+                    raise AssertionError(
+                        f"a run started while {mode} was stopping on {stop_signal!r} was not "
+                        f"refused:\n{this_machine.returncode} {this_machine.stderr}\n"
+                        f"{other_machine.returncode} {other_machine.stderr}"
+                    )
                 if (
                     wrapper.returncode != expected_status
-                    or "cleaned up" not in output
-                    or not lock_is_free(local_lock(env))
-                    or not lock_is_free(fleet_lock(env))
+                    or not lock_is_free(local_lock(env), wait=10)
+                    or not lock_is_free(fleet_lock(env), wait=10)
                 ):
                     raise AssertionError(
-                        f"an interrupt during {mode} cut the cleanup short or left a lock held: "
-                        f"{wrapper.returncode}\n{output}"
+                        f"{mode} stopped by {stop_signal!r} left a lock held or exited "
+                        f"{wrapper.returncode}:\n{output}"
                     )
 
 
@@ -484,7 +502,7 @@ def main() -> int:
         assert_lock_class_follows_operation_class()
         assert_playbook_failure_is_normalized_and_releases_the_locks()
         assert_contention_names_the_remaining_shared_holder()
-        assert_interrupt_lets_the_child_finish_then_releases_the_locks()
+        assert_a_stopping_run_keeps_its_locks_until_its_child_exits()
         assert_wrapper_crash_keeps_child_locks()
         assert_direct_lifecycle_run_is_rejected()
     except (AssertionError, subprocess.TimeoutExpired) as error:
