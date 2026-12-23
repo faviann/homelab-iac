@@ -19,7 +19,6 @@ import contextlib
 import fcntl
 import os
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -190,15 +189,11 @@ def run_live_playbook(
     command: str, lock_class: str, playbook: str, arguments: Sequence[str]
 ) -> int:
     """Return 0, or the failure's status. Exits instead when the run cannot start."""
-    if shutil.which("uv") is None:
-        refuse(
-            1,
-            f"{command}: uv not found on PATH\n"
-            "uv is a machine prerequisite this repository does not install.\n"
-            "Install uv (https://docs.astral.sh/uv/getting-started/installation/), then retry.",
-        )
-    lock_mode, takes_fleet_lock = LOCK_CLASSES[lock_class]
     os.chdir(PROJECT_ROOT)
+    require_uv = "source scripts/lib/uv-prerequisite.sh && require_uv"
+    if subprocess.call(["/bin/bash", "-c", require_uv, command]):
+        raise SystemExit(1)
+    lock_mode, takes_fleet_lock = LOCK_CLASSES[lock_class]
     try:
         with (
             machine_lock(lock_mode),

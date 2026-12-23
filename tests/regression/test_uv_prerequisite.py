@@ -40,11 +40,9 @@ def without_uv(tmp_path: Path) -> dict[str, str]:
         shim.write_text(RECORDING_SHIM, encoding="utf-8")
         shim.chmod(0o755)
     # The ordinary commands the seams run before their uv check: dirname to find
-    # the project, stat and id for vault.sh set's source authorization,
-    # mktemp and rm for the vault's temporary files, and python3 and hostname for
-    # run.sh.
+    # the project, and python3 and hostname for the commands written in Python.
     # PATH holds only these and the shims, so no host uv can be found.
-    for name in ("dirname", "stat", "id", "mktemp", "rm", "python3", "hostname"):
+    for name in ("dirname", "python3", "hostname"):
         (bin_dir / name).symlink_to(shutil.which(name))
     assert shutil.which("uv", path=str(bin_dir)) is None
     (tmp_path / "home").mkdir()
