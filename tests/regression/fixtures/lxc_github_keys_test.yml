@@ -1,5 +1,5 @@
 ---
-- name: Test lxc_github_keys multi-user deduplication
+- name: Test lxc_github_keys deduplication and its refusal to replace access with nothing
   hosts: localhost
   connection: local
   gather_facts: false
@@ -76,3 +76,52 @@
           - (authorized_keys_content.content | b64decode) == "ssh-ed25519 AAAATESTKEYONE faviann@laptop\nssh-ed25519 AAAATESTKEYTWO
             faviann@phone\n"
         fail_msg: "lxc_github_keys did not correctly deduplicate keys across multiple users"
+
+    - name: Reject an empty configured user list
+      block:
+        - name: Include lxc_github_keys role with no configured users
+          ansible.builtin.include_role:
+            name: config/lxc_github_keys
+          vars:
+            lxc_github_keys_github_users: []
+
+        - name: Fail because the empty user list was accepted
+          ansible.builtin.fail:
+            msg: The role accepted an empty user list
+      rescue:
+        - name: Assert the empty user list was named as the cause
+          ansible.builtin.assert:
+            that: "'requires a non-empty lxc_github_keys_github_users list' in ansible_failed_result.msg"
+
+    - name: Place empty mock curl on PATH
+      ansible.builtin.copy:
+        dest: "{{ temp_root }}/curl"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          exit 0
+
+    - name: Reject an empty GitHub response
+      environment:
+        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
+      block:
+        - name: Include lxc_github_keys role with empty GitHub response
+          ansible.builtin.include_role:
+            name: config/lxc_github_keys
+
+        - name: Fail because the empty response was accepted
+          ansible.builtin.fail:
+            msg: The role accepted an empty GitHub response
+      rescue:
+        - name: Assert the empty response was named as the cause
+          ansible.builtin.assert:
+            that: "'GitHub returned no SSH keys' in ansible_failed_result.msg"
+
+    - name: Read authorized_keys after both refusals
+      ansible.builtin.slurp:
+        src: "{{ lxc_github_keys_home }}/.ssh/authorized_keys"
+      register: authorized_keys_after_refusals
+
+    - name: Assert both refusals left existing access untouched
+      ansible.builtin.assert:
+        that: authorized_keys_after_refusals.content == authorized_keys_content.content

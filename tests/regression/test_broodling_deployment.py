@@ -125,14 +125,6 @@ def test_initialization_runs_in_order_then_bootstraps_and_checks(tmp_path: Path)
     assert stat.S_IMODE((tmp_path / "homeMount").stat().st_mode) == 0o700
 
 
-def test_ordinary_run_bootstraps_before_checking_and_never_initializes(tmp_path: Path) -> None:
-    result, commands = deploy(tmp_path)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert commands == bootstrap_and_check(tmp_path)
-    assert stat.S_IMODE((tmp_path / "stateMount").stat().st_mode) == 0o755
-
-
 def test_bootstrap_refusal_fails_the_run_without_retry_or_readiness_check(tmp_path: Path) -> None:
     result, commands = deploy(tmp_path, bootstrap_replies=(WRONG_KEY,))
 
@@ -140,9 +132,10 @@ def test_bootstrap_refusal_fails_the_run_without_retry_or_readiness_check(tmp_pa
     assert commands == bootstrap_and_check(tmp_path)[:1]
 
 
-def test_bootstrap_retries_while_the_just_started_target_is_not_listening(tmp_path: Path) -> None:
+def test_ordinary_run_never_initializes_and_retries_a_target_not_yet_listening(tmp_path: Path) -> None:
     result, commands = deploy(tmp_path, bootstrap_replies=(NOT_LISTENING, INSTALLED))
 
     assert result.returncode == 0, result.stdout + result.stderr
     bootstrap, *check = bootstrap_and_check(tmp_path)
     assert commands == [bootstrap, bootstrap, *check]
+    assert stat.S_IMODE((tmp_path / "stateMount").stat().st_mode) == 0o755
