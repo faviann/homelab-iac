@@ -4,7 +4,6 @@ all:
     lifecycle_scenarios:
       vars:
         ansible_connection: local
-        proxmox_skip_self: true
         proxmox_lxc_controller_pubkey_enabled: false
         proxmox_lxc_host_config_enabled: true
         # The facade delegates host configuration to localhost, so escalation
@@ -17,7 +16,20 @@ all:
         proxmox_default_storage: local-lvm
         proxmox_default_bind_mounts: {}
         proxmox_default_idmap: []
-        proxmox_lxc_disable_root_password: true
+        proxmox_lxc:
+          hostname: "{{ inventory_hostname }}"
+          vmid: "{{ lifecycle_vmid }}"
+          node: pve-a
+          ostemplate: local:vztmpl/debian-12-standard_12.2-1_amd64.tar.zst
+          cores: 1
+          memory: 128
+          disk: 4
+          netif:
+            net0: name=eth0,bridge=vmbr0,ip=dhcp
+          start_on_create: true
+          pubkey: ssh-ed25519 AAAACONTRACT lifecycle@test
+        lifecycle_events: >-
+          {{ lookup('file', lifecycle_test_state_dir ~ '/' ~ lifecycle_vmid ~ '.events') }}
         lifecycle_expected_start_container: false
         lxc_validation_results: >-
           {{ {inventory_hostname: {'status': 'ok', 'runtime_state': lifecycle_runtime_state}} }}
@@ -117,14 +129,10 @@ all:
           lifecycle_expected_reconcile_host_config: true
           lifecycle_expected_restore_guest_access: true
           lifecycle_expected_configure_guest: false
-          lifecycle_expected_outcome: ensured
+          lifecycle_expected_outcome: planned
           lifecycle_expected_before_runtime: running
           lifecycle_expected_after_runtime: running
-          lifecycle_expected_events:
-            - api_reconciliation
-            - host_reconciliation
-            - runtime_refresh
-            - access_restoration
+          lifecycle_expected_events: []
         provision_stopped:
           lifecycle_vmid: 4414
           proxmox_lifecycle_intent: provision_only
@@ -217,8 +225,20 @@ all:
           lxc_validation_results: {}
           lifecycle_expected_events: []
           lifecycle_expected_planning_failure: did not provide a common Proxmox observation
-    lifecycle_plan_failures:
+        invalid_intent:
+          lifecycle_vmid: 4420
+          proxmox_lifecycle_intent: invalid_intent
+          lifecycle_runtime_state: running
+          lifecycle_expected_events: []
+          lifecycle_expected_planning_failure: Invalid proxmox_lifecycle_intent
+    # Every scenario is planned. One per distinct set of plan actions is also
+    # executed; the others stay at their planning result and record no events.
+    lifecycle_executed:
       hosts:
-        configure_absent:
-        configure_stopped:
-        full_unobserved:
+        full_create:
+        full_running:
+        full_stopped:
+        provision_stopped:
+        provision_absent:
+        configure_running:
+        validate_running:
