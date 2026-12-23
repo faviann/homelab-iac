@@ -26,9 +26,6 @@ FAST_LAUNCHERS = (
     "lxc_lifecycle_planning_barrier_launcher.py",
 )
 
-# pytest's status when it selected no test.
-NO_TESTS = 5
-
 # Not derived from CPU count: many tests start playbooks of their own, and some
 # give a command only a few seconds.
 PYTEST_WORKERS = 6
@@ -88,12 +85,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
 class Step:
     name: str
     argv: Sequence[str]
-    passing: frozenset[int] = frozenset({0})
-    # Failures after which later stages still run.
-    tolerated: frozenset[int] = frozenset()
 
 
-# Steps in one stage run together. Stages run in order.
+# Steps in one stage run together. Stages run in order, until one fails.
 Stage = Sequence[Step]
 
 
@@ -108,49 +102,32 @@ COLLECTIONS = Step(
 LINT = Step("lint", uv_run("ansible-lint"))
 
 
-def pytest_steps(*arguments: str, fail_fast: bool = False) -> tuple[Step, Step]:
-    """The tests that may overlap, and the ones that must run alone."""
-    passing = frozenset({0, NO_TESTS})
-    # pytest exits 1 for failed tests.
-    tolerated = frozenset() if fail_fast else frozenset({1})
-    if fail_fast:
-        arguments = ("--exitfirst", *arguments)
-    parallel = ("-n", str(PYTEST_WORKERS), "--dist=worksteal", "--max-worker-restart=0")
-    return (
-        Step(
-            "parallel tests",
-            uv_run("pytest", *parallel, "-m", "not serial", *arguments),
-            passing,
-            tolerated,
-        ),
-        Step(
-            "serial tests",
-            uv_run("pytest", "-n", "0", "-m", "serial", *arguments),
-            passing,
-            tolerated,
+def pytest_step(*arguments: str) -> Step:
+    return Step(
+        "tests",
+        uv_run(
+            "pytest", "-n", str(PYTEST_WORKERS), "--dist=worksteal", "--max-worker-restart=0",
+            *arguments,
         ),
     )
 
 
 def plan(options: argparse.Namespace) -> list[Stage]:
     if options.operation is None:
-        parallel, serial = pytest_steps()
-        return [[COLLECTIONS], [LINT, parallel], [serial]]
+        return [[COLLECTIONS], [LINT, pytest_step()]]
     if options.operation == "lint":
         return [[COLLECTIONS], [LINT]]
     if options.operation == "tests":
         # Each lifecycle launcher has its own operation, so the suite leaves
         # them out unless a target names their file.
-        parallel, serial = pytest_steps(f"--ignore={LAUNCHER_TESTS}", *options.targets)
-        return [[COLLECTIONS], [serial], [parallel]]
+        return [[COLLECTIONS], [pytest_step(f"--ignore={LAUNCHER_TESTS}", *options.targets)]]
     launchers = LAUNCHERS if options.full else options.only or FAST_LAUNCHERS
-    parallel, serial = pytest_steps(
+    return [[pytest_step(
+        *(["--exitfirst"] if options.fail_fast else []),
         "--verbose",
         "--durations=0",
         *(f"{LAUNCHER_TESTS}::test_launcher[{name}]" for name in launchers),
-        fail_fast=options.fail_fast,
-    )
-    return [[serial], [parallel]]
+    )]]
 
 
 # A closed terminal stops the run too, unless nohup asked to outlive it.
@@ -226,27 +203,17 @@ def report(step: Step, status: int, scratch: Path) -> None:
 
 
 def run(stages: Sequence[Stage], environment: Mapping[str, str], scratch: Path) -> int:
-    statuses: dict[str, int] = {}
-    failed: list[str] = []
     for stage in stages:
-        statuses |= run_stage(stage, environment, scratch)
-        go_on = True
-        for step in stage:
-            status = statuses.get(step.name)  # None when it was stopped
-            if status is None:
-                continue
-            if len(stage) > 1:
-                report(step, status, scratch)
-            if status not in step.passing:
-                failed.append(step.name)
-                go_on = go_on and status in step.tolerated
-        if not go_on:
-            break
-    if failed:
-        print(f"validate.sh: failed: {', '.join(failed)}", file=sys.stderr)
-        return statuses[failed[0]]
-    # One of the two test steps may select nothing, but not both.
-    return NO_TESTS if list(statuses.values()).count(NO_TESTS) == 2 else 0
+        statuses = run_stage(stage, environment, scratch)
+        # A step that was stopped has no status.
+        ended = [step for step in stage if step.name in statuses]
+        if len(stage) > 1:
+            for step in ended:
+                report(step, statuses[step.name], scratch)
+        if failed := [step.name for step in ended if statuses[step.name]]:
+            print(f"validate.sh: failed: {', '.join(failed)}", file=sys.stderr)
+            return statuses[failed[0]]
+    return 0
 
 
 def main() -> int:
