@@ -19,7 +19,9 @@ with (state / "events.jsonl").open("a", encoding="utf-8") as stream:
 
 if mode == "unreadable-after-edit" and at_publish.exists() and args[0] in ("get", "sync"):
     raise SystemExit(1)
-if args == ["status"]:
+if mode == "garbled-after-edit" and at_publish.exists() and args[0] == "get":
+    print("not JSON")
+elif args == ["status"]:
     locked = mode == "locked" and os.environ.get("BW_SESSION") != "session-token"
     status = "locked" if locked else "unlocked"
     print(json.dumps({"status": "unauthenticated" if mode == "logged-out" else status}))

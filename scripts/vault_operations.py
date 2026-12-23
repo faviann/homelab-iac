@@ -369,14 +369,10 @@ def change_vault(label: str, args: argparse.Namespace) -> None:
 def check() -> None:
     vault = VAULT.read_bytes() if VAULT.exists() else b""
     info = PASS_FILE.stat() if PASS_FILE.exists() else None
-    try:
+    text = content = None
+    with suppress(Failure):
         text = decrypt(vault, live_secret())
-    except Failure:
-        text = None
-    try:
-        content = read_mapping(text or "")
-    except Failure:
-        content = None
+        content = read_mapping(text)
     results = {
         "vault header": re.match(rb"\$ANSIBLE_VAULT;1\.[12];AES256[;\n]", vault),
         "passphrase file": info and stat.S_ISREG(info.st_mode),
@@ -419,7 +415,7 @@ def bitwarden_item() -> dict | None:
 
 
 def unlock_bitwarden() -> None:
-    status = json.loads(bw("status").stdout)["status"]
+    status = json.loads(bw("status").stdout or "{}").get("status")
     if status == "locked":
         # bw asks for the master password itself and prints only a session token.
         unlock = subprocess.run(["bw", "unlock", "--raw"], stdout=subprocess.PIPE)
@@ -463,7 +459,7 @@ def refresh_live_passphrase(passphrase: str, ciphertext: bytes) -> None:
         say("chezmoi apply: PASS")
         decrypt(ciphertext, live_secret())
         say("live passphrase decrypts the vault: PASS")
-    except Failure:
+    except (Failure, OSError):
         try:
             write_private(PASS_FILE, f"{passphrase}\n".encode())
             say("rotate: recovered (live passphrase file rolled forward)", stream=2)
@@ -497,19 +493,22 @@ def rotate() -> None:
         with staged(VAULT, ciphertext) as path:
             interrupts.check()
             # Bitwarden first: until it holds the new passphrase, nothing local has changed.
-            published = publish_to_bitwarden(item, passphrase)
+            try:
+                published = publish_to_bitwarden(item, passphrase)
+                if published:
+                    say("bitwarden publish: PASS")
+                    path.replace(VAULT)
+            except (OSError, ValueError):
+                published = None
             if published is None:
+                say("rotate: bitwarden may hold the new passphrase, but the vault and the live "
+                    "passphrase file still use the old one. Do not run chezmoi apply. "
+                    "Run ./vault.sh rotate again.", stream=2)
                 unpublished = PASS_FILE.with_name(f"vault.yml.new.{stamp}")
                 write_private(unpublished, ciphertext)
-                raise Failure(
-                    "bitwarden may hold the new passphrase. The vault and the live passphrase file "
-                    "still use the old one. Do not run chezmoi apply. Run ./vault.sh rotate again. "
-                    f"The vault for the new passphrase is saved as {unpublished}"
-                )
+                raise Failure(f"the vault for the new passphrase is saved as {unpublished}")
             if not published:
                 raise Failure("could not publish the new passphrase to bitwarden, nothing changed")
-            say("bitwarden publish: PASS")
-            path.replace(VAULT)
         refresh_live_passphrase(passphrase, ciphertext)
     say("rotate: PASS")
     say(f"Backup of the old ciphertext retained at {backup}")

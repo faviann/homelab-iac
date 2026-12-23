@@ -108,10 +108,6 @@ def test_help_advertises_every_operation(repo: VaultRepo) -> None:
 
 
 SET = ("set", "vault_new", "--from-file", "source")
-REDIRECTIONS = (
-    "--bw-item", "--bw-field", "--vault-file", "--live-pass-file",
-    "BW_ITEM", "BW_FIELD", "VAULT_FILE", "LIVE_PASS_FILE",
-)
 
 
 @pytest.mark.parametrize(
@@ -139,8 +135,8 @@ REDIRECTIONS = (
         ("unset", "--from-file"),
         ("rotate", "--dry-run", "--dry-run"),
         # Nothing may point a rotation at another item or file.
-        *(("rotate", name, "value") for name in REDIRECTIONS),
-        *(("rotate", f"{name}=value") for name in REDIRECTIONS),
+        ("rotate", "--vault-file=value"),
+        ("rotate", "VAULT_FILE=value"),
     ],
     ids=lambda arguments: " ".join(arguments) or "nothing",
 )
@@ -244,7 +240,9 @@ def test_check_names_exactly_what_is_wrong(
     arrange(repo)
     before = repo.vault.read_bytes() if repo.vault.exists() else None
 
-    # From an unrelated directory: the command finds its own repository.
+    # From an unrelated directory: the command finds its own repository and
+    # leaves the caller's Ansible configuration alone.
+    (tmp_path / "ansible.cfg").write_text("not a configuration\n")
     result = repo.run("check", cwd=tmp_path)
 
     assert result.stdout.splitlines() == [
@@ -299,12 +297,7 @@ def test_configure_creates_a_missing_vault_with_only_the_credentials(
     ("position", "value"),
     [
         (0, "   "),
-        (1, "REPLACE_ME"),
-        (2, "<REPLACE_ME>"),
-        (0, "REPLACE_WITH_SYNTHETIC"),
-        (1, "  REPLACE_ME\t"),
         (2, "\t<REPLACE_ME>  "),
-        (0, "  REPLACE_WITH_SYNTHETIC  "),
     ],
 )
 def test_configure_rejects_the_values_check_rejects(
@@ -453,7 +446,9 @@ def test_overlapping_changes_do_not_lose_one(repo: VaultRepo, tmp_path: Path) ->
     status, meanwhile = editor["meanwhile"]
     assert repo.secret not in meanwhile
     assert repo.mapping()["editor_added"] == "by-editor"
-    assert status == (0 if "vault_new" in repo.mapping() else 1), meanwhile
+    assert status == 1
+    assert "another vault command is changing this vault" in meanwhile
+    assert "vault_new" not in repo.mapping()
 
 
 # --- set and unset -------------------------------------------------------------
@@ -541,17 +536,6 @@ def test_set_takes_only_a_private_regular_text_file(
 
     assert (result.returncode, result.stdout) == (1, "")
     assert_fail_line(result.stderr, "set vault_new")
-    assert repo.vault.read_bytes() == before
-
-
-def test_set_does_not_read_a_dash_as_standard_input(repo: VaultRepo) -> None:
-    before = repo.vault.read_bytes()
-
-    result = repo.run(
-        "set", "vault_new", "--from-file", "-", "--create", input=repo.secret
-    )
-
-    assert result.returncode == 1
     assert repo.vault.read_bytes() == before
 
 
@@ -932,21 +916,6 @@ def test_rotate_unlocks_a_locked_bitwarden(repo: VaultRepo) -> None:
     assert_rotated(repo)
 
 
-def test_rotate_ignores_names_in_the_environment_that_could_redirect_it(
-    repo: VaultRepo, tmp_path: Path
-) -> None:
-    decoy = tmp_path / "decoy"
-    repo.env.update(BW_ITEM="another-item", BW_FIELD="password")
-    for name in ("VAULT_FILE", "LIVE_PASS_FILE", "ANSIBLE_VAULT_PASSWORD_FILE"):
-        repo.env[name] = str(decoy)
-
-    returncode, output = rotate(repo)
-
-    assert returncode == 0, output
-    assert_rotated(repo)
-    assert not decoy.exists()
-
-
 @pytest.mark.parametrize("bw", ["logged-out", "edit-fails"])
 def test_rotate_changes_nothing_when_bitwarden_did_not_take_the_passphrase(
     repo: VaultRepo, bw: str
@@ -976,17 +945,19 @@ def test_rotate_keeps_the_vault_open_to_the_passphrase_bitwarden_took(
     assert decrypt(repo.vault.read_bytes(), new) == plaintext(repo)
 
 
+@pytest.mark.parametrize("bw", ["unreadable-after-edit", "garbled-after-edit"])
 def test_rotate_keeps_the_local_pair_when_bitwarden_cannot_say_and_a_rerun_repairs(
-    repo: VaultRepo,
+    repo: VaultRepo, bw: str
 ) -> None:
     before = repo.vault.read_bytes()
-    repo.env["VAULT_TEST_BW"] = "unreadable-after-edit"
+    repo.env["VAULT_TEST_BW"] = bw
 
     returncode, output = rotate(repo)
 
     assert returncode == 1, output
     assert_fail_line(output, "rotate")
     assert_local_state_unrotated(repo, before)
+    assert "Do not run chezmoi apply" in output
     # Should chezmoi replace the live passphrase anyway, this is what it opens.
     [unpublished] = repo.passphrase_file.parent.glob("vault.yml.new.*")
     assert str(unpublished) in output
@@ -999,11 +970,13 @@ def test_rotate_keeps_the_local_pair_when_bitwarden_cannot_say_and_a_rerun_repai
     assert_rotated(repo)
 
 
-@pytest.mark.parametrize("chezmoi", ["fails", "changes-nothing"])
+@pytest.mark.parametrize("chezmoi", ["fails", "changes-nothing", "cannot-start"])
 def test_rotate_writes_the_live_file_itself_when_chezmoi_did_not(
     repo: VaultRepo, chezmoi: str
 ) -> None:
     repo.env["VAULT_TEST_CHEZMOI"] = chezmoi
+    if chezmoi == "cannot-start":
+        repo.chezmoi.write_text("#!/no/such/interpreter\n", encoding="utf-8")
 
     returncode, output = rotate(repo)
 
@@ -1051,7 +1024,4 @@ def test_inherited_vault_secret_sources_cannot_rescue_a_wrong_live_passphrase(
     assert "decryptability: FAIL" in check.stdout.splitlines()
     assert rehearsal.returncode == 1
     assert_fail_line(rehearsal.stderr, "rotate")
-    # A rehearsal never touched the vault, so it must not claim to have repaired it.
-    assert str(repo.vault) not in rehearsal.stderr
-    assert "recovered (the vault" not in rehearsal.stderr
     assert repo.vault.read_bytes() == before

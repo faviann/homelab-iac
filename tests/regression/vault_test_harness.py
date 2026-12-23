@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import uuid
@@ -102,21 +101,22 @@ class VaultRepo:
             "vault.sh",
             "pyproject.toml",
             "uv.lock",
-            "scripts/lib/uv-prerequisite.sh",
+            "ansible.cfg",
             "scripts/vault_command.py",
             "scripts/vault_operations.py",
         ):
-            if (REPO_ROOT / name).exists():
-                (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(REPO_ROOT / name, self.root / name)
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / name, self.root / name)
         (self.root / ".venv").symlink_to(REPO_ROOT / ".venv", target_is_directory=True)
 
-        # Always all of them and always first, so no run can reach a real one.
+        # The system directories hold no real bw or chezmoi. The caller's PATH does, and
+        # it would take over from a fake that cannot start.
         bin_dir = directory / "bin"
         shutil.copytree(FAKES, bin_dir)
-        # PATH is the only name taken from whoever runs the suite.
+        (bin_dir / "uv").symlink_to(shutil.which("uv"))
+        self.chezmoi = bin_dir / "chezmoi"
         self.env = {
-            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
             "HOME": str(self.home),
             "EDITOR": str(bin_dir / "editor"),
             "VAULT_TEST_REPO": str(self.root),

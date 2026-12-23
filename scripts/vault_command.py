@@ -89,6 +89,8 @@ def main() -> None:
     arguments = sys.argv[1:]
     parse(arguments)
     operations = str(ROOT / "scripts/vault_operations.py")
+    # Otherwise Ansible reads an ansible.cfg from the caller's directory.
+    os.environ["ANSIBLE_CONFIG"] = str(ROOT / "ansible.cfg")
     try:
         os.execvp("uv", ["uv", "run", "--locked", "--project", str(ROOT), "python", operations, *arguments])
     except FileNotFoundError:
