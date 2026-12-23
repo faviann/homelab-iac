@@ -26,6 +26,22 @@ SCENARIOS = (
     ("en_US.UTF-8", FIXTURES / "proxmox_lxc_host_config_locale_test.yml"),
 )
 
+# Proxmox keeps staged changes and snapshots below the live settings. No line
+# here is live, however managed it looks.
+SECTIONS = """\
+
+[pve:pending]
+mp0: /srv/pending,mp=/media
+
+[before-upgrade]
+arch: amd64
+lxc.idmap: u 0 300000 65536
+lxc.mount.entry: /dev/net/tun dev/net/tun none bind
+lxc.environment: NVIDIA_VISIBLE_DEVICES=none
+lxc.sysctl.net.ipv4.ip_forward = 0
+snaptime: 1700000000
+"""
+
 # The fixture's containers: 4201 diverges, 4202 holds the desired state in
 # another order, and 4203 starts like 4202 but has everything managed removed.
 DIVERGED_CONFIG = """\
@@ -47,7 +63,7 @@ lxc.apparmor.profile: generated
 lxc.environment: NVIDIA_VISIBLE_DEVICES=none
 lxc.environment: NVIDIA_DRIVER_CAPABILITIES=utility
 lxc.environment: NVIDIA_REQUIRE_CUDA=cuda>=12.0
-"""
+""" + SECTIONS
 REORDERED_CONFIG = """\
 lxc.hook.mount: /usr/share/lxc/hooks/nvidia
 lxc.environment: NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
@@ -65,7 +81,7 @@ lxc.idmap: g 0 100000 65536
 lxc.hook.pre-start: sh -c '[ ! -f /dev/nvidia0 ] && /usr/bin/nvidia-modprobe -c0 -u'
 unprivileged: 1
 lxc.sysctl.net.ipv4.ip_forward = 1
-"""
+""" + SECTIONS
 SEEDS = {
     "4201.conf": DIVERGED_CONFIG,
     "4201.pct-config": "features: fuse=1,nesting=1\nrootfs: local-lvm:contract-disk,size=8G\n",
