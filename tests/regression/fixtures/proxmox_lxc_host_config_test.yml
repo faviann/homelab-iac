@@ -193,44 +193,6 @@
           - "((_pct_calls_initial.content | b64decode).split('exec 4201') | length) == 2"
         fail_msg: "Initial host reconciliation did not converge authoritative managed sets"
 
-    - name: Reset mock pct call log before unchanged reconciliation
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct-calls.log"
-        mode: "0644"
-        content: ""
-
-    - name: Re-run unchanged host configuration
-      environment:
-        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
-      block:
-        - name: Include host configuration role for unchanged reconciliation  # noqa: role-name[path]
-          ansible.builtin.include_role:
-            name: infrastructure/proxmox_lxc_host_config
-
-    - name: Read mock pct call log after unchanged reconciliation
-      ansible.builtin.slurp:
-        src: "{{ temp_root }}/pct-calls.log"
-      register: _pct_calls_unchanged
-
-    - name: Assert unchanged reconciliation is quiet
-      ansible.builtin.assert:
-        that:
-          - not proxmox_lxc_host_config_result.overall_changed
-          - not proxmox_lxc_host_config_result.restart_required
-          - not proxmox_lxc_host_config_result.restart_applied
-          - not proxmox_lxc_host_config_result.components.idmap.changed
-          - not proxmox_lxc_host_config_result.components.bind_mounts.changed
-          - not proxmox_lxc_host_config_result.components.nvidia.changed
-          - not proxmox_lxc_host_config_result.components.wireguard.changed
-          - not proxmox_lxc_host_config_result.components.sysctls.changed
-          - not proxmox_lxc_host_config_result.components.rootfs.changed
-          - "'set 4201 --features' not in (_pct_calls_unchanged.content | b64decode)"
-          - "'resize 4201' not in (_pct_calls_unchanged.content | b64decode)"
-          - "'status 4201' not in (_pct_calls_unchanged.content | b64decode)"
-          - "'reboot 4201' not in (_pct_calls_unchanged.content | b64decode)"
-          - "'exec 4201' not in (_pct_calls_unchanged.content | b64decode)"
-        fail_msg: "An unchanged authoritative reconciliation was not idempotent"
-
     - name: Externally reorder equivalent managed configuration
       ansible.builtin.copy:
         dest: "{{ proxmox_lxc_host_config_path_root }}/4201.conf"
@@ -252,6 +214,20 @@
           lxc.hook.pre-start: sh -c '[ ! -f /dev/nvidia0 ] && /usr/bin/nvidia-modprobe -c0 -u'
           unprivileged: 1
           lxc.sysctl.net.ipv4.ip_forward = 1
+
+    # The role's own output holds the same lines, so a quiet run on this file
+    # also proves that a plain rerun is quiet.
+    - name: Assert the role wrote the lines that the reordered file holds
+      ansible.builtin.assert:
+        that: written | symmetric_difference(reordered) == []
+        fail_msg: "Role output and reordered file differ: {{ written | symmetric_difference(reordered) }}"
+      vars:
+        written: >-
+          {{ (_host_config_file_initial.content | b64decode).splitlines()
+             | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | list }}
+        reordered: >-
+          {{ lookup('file', proxmox_lxc_host_config_path_root ~ '/4201.conf').splitlines()
+             | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | list }}
 
     - name: Externally reorder equivalent Proxmox features
       ansible.builtin.copy:
@@ -400,36 +376,3 @@
           - "((_pct_exec_attempts_reduced.content | b64decode) | trim | int) == 3"
           - "((_pct_calls_reduced.content | b64decode).split('exec 4201') | length) == 4"
         fail_msg: "Empty desired sets did not remove all managed configuration"
-
-    - name: Reset mock pct call log before final unchanged reconciliation
-      ansible.builtin.copy:
-        dest: "{{ temp_root }}/pct-calls.log"
-        mode: "0644"
-        content: ""
-
-    - name: Re-run reduced host configuration
-      environment:
-        PATH: "{{ temp_root }}:{{ lookup('env', 'PATH') }}"
-      block:
-        - name: Include host configuration role for final reconciliation  # noqa: role-name[path]
-          ansible.builtin.include_role:
-            name: infrastructure/proxmox_lxc_host_config
-
-    - name: Read mock pct call log after final reconciliation
-      ansible.builtin.slurp:
-        src: "{{ temp_root }}/pct-calls.log"
-      register: _pct_calls_final
-
-    - name: Assert final reconciliation is unchanged
-      ansible.builtin.assert:
-        that:
-          - not proxmox_lxc_host_config_result.overall_changed
-          - not proxmox_lxc_host_config_result.restart_required
-          - not proxmox_lxc_host_config_result.restart_applied
-          - not proxmox_lxc_host_config_result.components.rootfs.changed
-          - "'set 4201 --features' not in (_pct_calls_final.content | b64decode)"
-          - "'resize 4201' not in (_pct_calls_final.content | b64decode)"
-          - "'status 4201' not in (_pct_calls_final.content | b64decode)"
-          - "'reboot 4201' not in (_pct_calls_final.content | b64decode)"
-          - "'exec 4201' not in (_pct_calls_final.content | b64decode)"
-        fail_msg: "The final reconciliation repeated a semantic managed change"

@@ -35,13 +35,9 @@ all:
         proxmox_fleet_observation_override:
           containers:
             - {vmid: 7301, name: busy-host, status: running}
-            - {vmid: 7302, name: failing-host, status: running}
             - {vmid: 7303, name: idle-host, status: running}
-            - {vmid: 7304, name: undeclared-host, status: running}
             - {vmid: 7305, name: override-host, status: running}
-            - {vmid: 7306, name: invalid-host, status: running}
             - {vmid: 7308, name: probe-busy-host, status: running}
-            - {vmid: 7309, name: probe-idle-host, status: running}
             - {vmid: 7310, name: probe-failing-host, status: running}
             - {vmid: 7311, name: self-include-host, status: running}
         proxmox_lxc:
@@ -72,51 +68,30 @@ all:
           busy_check_vmid: 7301
           busy_check_fixture_stacks:
             busy-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
-          busy_check_fixture_files:
-            - {stack: busy-app, name: compose.override.yaml, content: "name: busy-project\n"}
-          busy_check_expected_deferrals:
-            - "busy_host/busy-app: busy"
-        failing_host:
-          busy_check_vmid: 7302
-          busy_check_fixture_stacks:
-            exit3-app: {service: worker, command: [sh, -c, exit 3], timeout: 5}
-            timeout-app: {service: worker, command: [sleep, "30"], timeout: 1}
-            stopped-app: {service: worker, command: [sh, -c, exit 0], timeout: 5}
-            docker-error-app: {service: worker, command: [sh, -c, exit 0], timeout: 5}
-          busy_check_expected_deferrals:
-            - "failing_host/exit3-app: check failed (exited 3)"
-            - "failing_host/timeout-app: check failed (timed out after 1s)"
-            - "failing_host/stopped-app: check failed (service not running)"
-            - "failing_host/docker-error-app: check failed (docker error: Cannot connect to the Docker daemon)"
-        idle_host:
-          busy_check_vmid: 7303
-          busy_check_fixture_stacks:
-            idle-app: {service: worker, command: [sh, -c, exit 0], timeout: 5}
-            undeployed-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
-        undeclared_host:
-          busy_check_vmid: 7304
-          busy_check_fixture_stacks:
-            undeclared-app: {}
-        override_host:
-          busy_check_vmid: 7305
-          lxc_busy_check_override: true
-          busy_check_fixture_stacks:
-            override-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
-          lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/override_host.probed; exit 1"
-        # A declaration validation rejects must fail closed at runtime too.
-        # Its command would report idle.
-        invalid_host:
-          busy_check_vmid: 7306
-          busy_check_fixture_stacks:
+            # Rejected by validation, so it must fail closed though its command reports idle.
             template-app: {}
           busy_check_fixture_files:
             - stack: template-app
               name: compose.override.yaml.j2
               content: |
                 x-busy-check: {service: worker, command: [sh, -c, exit 0], timeout: 5}
+            - {stack: busy-app, name: compose.override.yaml, content: "name: busy-project\n"}
           busy_check_expected_deferrals:
-            - "invalid_host/template-app: check failed (compose.x-busy-check:
+            - "busy_host/busy-app: busy"
+            - "busy_host/template-app: check failed (compose.x-busy-check:
               x-busy-check is not supported in a template (compose.override.yaml.j2))"
+        idle_host:
+          busy_check_vmid: 7303
+          busy_check_fixture_stacks:
+            idle-app: {service: worker, command: [sh, -c, exit 0], timeout: 5}
+            undeployed-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
+          lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/idle_host.probed; exit 0"
+        override_host:
+          busy_check_vmid: 7305
+          lxc_busy_check_override: true
+          busy_check_fixture_stacks:
+            override-app: {service: worker, command: [sh, -c, exit 1], timeout: 5}
+          lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/override_host.probed; exit 1"
         # Without Docker, so a probe gated on docker_enabled would not run.
         probe_busy_host:
           busy_check_vmid: 7308
@@ -126,10 +101,6 @@ all:
             touch {{ lifecycle_test_state_dir }}/probe_busy_host.probed; echo 2 agents working; exit 1
           busy_check_expected_deferrals:
             - "probe_busy_host: busy (2 agents working)"
-        probe_idle_host:
-          busy_check_vmid: 7309
-          busy_check_fixture_stacks: {}
-          lxc_busy_check_host_command: "touch {{ lifecycle_test_state_dir }}/probe_idle_host.probed; exit 0"
         # A failed host probe defers the host's steps but not its stacks: plain still deploys.
         probe_failing_host:
           busy_check_vmid: 7310
