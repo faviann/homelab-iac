@@ -22,7 +22,7 @@ LAUNCHER_TESTS = "tests/regression/test_lifecycle_launchers.py"
 DECISION = "lxc_lifecycle_decision_launcher.py"
 BARRIER = "lxc_lifecycle_planning_barrier_launcher.py"
 RUN_LOCK = "lifecycle_run_lock_launcher.py"
-TIMING_SENSITIVE = {RUN_LOCK, "proxmox_lxc_host_config_readiness_deadline_launcher.py"}
+TIMING_SENSITIVE = {RUN_LOCK}
 
 # Seconds before a stuck run fails its test. A healthy one takes under one.
 DEADLINE = 20
