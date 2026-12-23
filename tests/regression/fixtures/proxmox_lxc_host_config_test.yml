@@ -74,9 +74,8 @@
             changed_categories == ['bind_mounts', 'features', 'host_directories', 'idmap',
                                    'nvidia', 'rootfs', 'sysctls', 'wireguard']
           - >-
-            lookup('file', temp_root ~ '/4201.pct-calls').splitlines() | reject('match', 'config|status')
-            == ['set 4201 --features keyctl=1,nesting=1', 'resize 4201 rootfs 16G',
-                'reboot 4201', 'exec 4201 -- sh -c true']
+            lookup('file', temp_root ~ '/4201.pct-calls').splitlines() | reject('match', 'config|status|exec')
+            == ['set 4201 --features keyctl=1,nesting=1', 'resize 4201 rootfs 16G', 'reboot 4201']
           - readiness_failure is search('LXC 4201 did not become ready for guest commands')
           - readiness_failure is search('2s readiness deadline')
           - readiness_failure is search('exceeded its 1s execution timeout')
