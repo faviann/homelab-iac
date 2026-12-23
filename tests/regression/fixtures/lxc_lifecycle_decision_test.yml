@@ -46,9 +46,10 @@
         name: provisioning/proxmox_lxc_lifecycle
         tasks_from: publish_planning_result
 
-# Scenario isolation note: every scenario observes and mutates only its own
-# per-vmid state files, so this fixture executes scenarios in parallel for
-# fast feedback. Production linear execution and fail-fast ordering (ADR 0001)
+# Scenario isolation note: scenarios run in parallel for fast feedback, so none
+# may write what they share. The fail-fast latch is written only by a failure,
+# and known_hosts only when pct returns host keys, which the pct double does
+# not. Everything else is a per-vmid state file. Production linear execution and fail-fast ordering (ADR 0001)
 # are covered by the planning-barrier fixture, which keeps serial: 1.
 - name: Execute successful semantic lifecycle scenarios after all planning completes
   hosts: lifecycle_executed
