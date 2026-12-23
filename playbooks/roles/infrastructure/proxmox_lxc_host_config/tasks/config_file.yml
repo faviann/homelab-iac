@@ -1,31 +1,12 @@
 ---
-# Apply LXC configuration file modifications
-# These settings cannot be set via the Proxmox API and require direct file editing
-# Modular structure: Each feature is handled by a separate task file for maintainability
-
-- name: Determine LXC configuration file path
-  ansible.builtin.set_fact:
-    infrastructure_proxmox_lxc_host_config_file: >-
-      {{ proxmox_lxc_host_config_path_root }}/{{ infrastructure_proxmox_lxc_host_config_spec.vmid }}.conf
-
-- name: Check if LXC configuration file exists
-  ansible.builtin.stat:
-    path: "{{ infrastructure_proxmox_lxc_host_config_file }}"
-  delegate_to: "{{ proxmox_host_config_delegate }}"
-  become: "{{ proxmox_lxc_host_config_become }}"
-  register: infrastructure_proxmox_lxc_host_config_file_stat
-
-- name: Fail if container config file does not exist
-  ansible.builtin.fail:
-    msg: >-
-      LXC configuration file {{ infrastructure_proxmox_lxc_host_config_file }} not found.
-      Ensure container is created first.
-  when: not infrastructure_proxmox_lxc_host_config_file_stat.stat.exists
+# Settings the Proxmox API cannot set, reconciled in the container's config
+# file: one read, one comparison, at most one write.
 
 - name: Validate host-config data types
   ansible.builtin.assert:
     that:
       - infrastructure_proxmox_lxc_host_config_spec.bind_mounts | default({}) is mapping
+      - infrastructure_proxmox_lxc_host_config_spec.bind_mounts | default({}) | reject('match', 'mp[0-9]+$') | length == 0
       - infrastructure_proxmox_lxc_host_config_spec.idmap | default([]) is sequence
       - infrastructure_proxmox_lxc_host_config_spec.idmap | default([]) is not string
       - infrastructure_proxmox_lxc_host_config_spec.features | default([]) is sequence
@@ -37,30 +18,100 @@
       - infrastructure_proxmox_lxc_host_config_spec.lxc_disable_apparmor is boolean
     fail_msg: "Host config spec contains invalid managed host-side desired state"
 
-- name: Apply UID/GID ID mappings
-  ansible.builtin.include_tasks: config_file_idmap.yml
-  tags:
-    - idmap
+- name: Read the container config file
+  ansible.builtin.slurp:
+    src: "{{ infrastructure_proxmox_lxc_host_config_file }}"
+  register: infrastructure_proxmox_lxc_host_config_read
+  delegate_to: "{{ proxmox_host_config_delegate }}"
+  become: "{{ proxmox_lxc_host_config_become }}"
 
-- name: Apply bind mount points
-  ansible.builtin.include_tasks: config_file_bind_mounts.yml
-  tags:
-    - bind_mounts
-    - mounts
+- name: Reconcile the managed lines
+  vars:
+    # Each category is a complete set (ADR-0003): these patterns pick its lines
+    # out of both the file and the desired lines below.
+    _host_config_patterns:
+      idmap: 'lxc\.idmap:'
+      bind_mounts: 'mp[0-9]+:'
+      wireguard: 'lxc\.mount\.entry:.*dev/net/tun'
+      nvidia: '(?i:lxc\.(hook\.pre-start|environment|hook\.mount):.*nvidia)'
+      sysctls: 'lxc\.(sysctl|apparmor)\.'
+    _host_config_desired: |
+      {% for mapping in infrastructure_proxmox_lxc_host_config_spec.idmap | sort %}
+      lxc.idmap: {{ mapping }}
+      {% endfor %}
+      {% for key, value in infrastructure_proxmox_lxc_host_config_spec.bind_mounts | dictsort %}
+      {{ key }}: {{ value }}
+      {% endfor %}
+      {% if infrastructure_proxmox_lxc_host_config_spec.wireguard_kernel_module_access %}
+      lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file
+      {% endif %}
+      {% if infrastructure_proxmox_lxc_host_config_spec.configure_nvidia_runtime %}
+      lxc.hook.pre-start: sh -c '[ ! -f /dev/nvidia0 ] && /usr/bin/nvidia-modprobe -c0 -u'
+      lxc.environment: NVIDIA_VISIBLE_DEVICES=all
+      lxc.environment: NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
+      lxc.hook.mount: /usr/share/lxc/hooks/nvidia
+      {% endif %}
+      {% for sysctl in infrastructure_proxmox_lxc_host_config_spec.lxc_custom_sysctls %}
+      lxc.sysctl.{{ sysctl.key }} = {{ sysctl.value }}
+      {% endfor %}
+      {% if infrastructure_proxmox_lxc_host_config_spec.lxc_disable_apparmor %}
+      lxc.apparmor.profile: unconfined
+      {% endif %}
+    # A template that prints nothing is None, not ''.
+    _host_config_desired_lines: "{{ (_host_config_desired or '').split('\n') | unique }}"
+    # The live section ends at the first [header]. Pending changes and
+    # snapshots below it belong to Proxmox: never compared, never changed.
+    _host_config_text: "{{ infrastructure_proxmox_lxc_host_config_read.content | b64decode }}"
+    _host_config_live: "{{ _host_config_text | regex_replace('(?ms)\\n*(^\\[.*)?\\Z', '') }}"
+    _host_config_rest: "{{ _host_config_text[_host_config_live | length:] or '\n' }}"
+    _host_config_live_lines: "{{ _host_config_live.split('\n') }}"
+  block:
+    - name: Find the categories whose lines do not mean what is desired
+      ansible.builtin.set_fact:
+        infrastructure_proxmox_lxc_host_config_changed_categories: >-
+          {{ infrastructure_proxmox_lxc_host_config_changed_categories + [item.key] }}
+      vars:
+        # The file's lines and the desired lines, each reduced to its meaning:
+        # spacing, `:` or `=` after the key, line order, and the order of a comma
+        # list do not count. The list is the whole value, the last field of a
+        # mount entry, or what an environment variable is set to.
+        _host_config_meanings: >-
+          {{
+            [_host_config_live_lines, _host_config_desired_lines]
+            | map('select', 'match', item.value)
+            | map('map', 'trim')
+            | map('map', 'regex_replace', '\s+', ' ')
+            | map('map', 'regex_replace', ' ?, ?', ',')
+            | map('map', 'regex_replace', '^([^:=]*?) ?[:=] ?', '\1: ')
+            | map('map', 'regex_replace',
+                  '^(lxc\.mount\.entry: [^,]* |lxc\.environment: \w+=|\S+ )', '\1,')
+            | map('map', 'split', ',')
+            | map('map', 'sort')
+            | map('sort')
+          }}
+      loop: "{{ _host_config_patterns | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: _host_config_meanings[0] != _host_config_meanings[1]
 
-- name: Apply WireGuard configuration
-  ansible.builtin.include_tasks: config_file_wireguard.yml
-  tags:
-    - wireguard
-
-- name: Apply NVIDIA GPU configuration
-  ansible.builtin.include_tasks: config_file_nvidia.yml
-  tags:
-    - gpu
-    - nvidia
-
-- name: Apply custom LXC sysctls and AppArmor configuration
-  ansible.builtin.include_tasks: config_file_sysctls.yml
-  tags:
-    - sysctls
-    - apparmor
+    # No owner, group or mode: /etc/pve is a FUSE filesystem that has neither
+    # chown nor chmod, and without them copy replaces the file exactly as
+    # lineinfile does, through AnsibleModule.atomic_move.
+    # copy runs `validate` on the host just before that, so an edit made since
+    # the read fails the task instead of being overwritten.
+    - name: Replace the lines of the changed categories  # noqa: risky-file-permissions
+      ansible.builtin.copy:
+        dest: "{{ infrastructure_proxmox_lxc_host_config_file }}"
+        content: "{{ (_host_config_live_lines | reject('match', _host_config_changed)
+          + _host_config_desired_lines | select('match', _host_config_changed)) | join('\n') ~ _host_config_rest }}"
+        validate: >-
+          sh -c 'echo "{{ _host_config_text | hash('sha1') }}  {{ infrastructure_proxmox_lxc_host_config_file }}"
+          | sha1sum --check' %s
+      vars:
+        _host_config_changed: >-
+          {{ _host_config_patterns | dict2items
+             | selectattr('key', 'in', infrastructure_proxmox_lxc_host_config_changed_categories)
+             | map(attribute='value') | join('|') }}
+      when: _host_config_changed | length > 0
+      delegate_to: "{{ proxmox_host_config_delegate }}"
+      become: "{{ proxmox_lxc_host_config_become }}"

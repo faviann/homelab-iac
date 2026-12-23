@@ -26,53 +26,9 @@
   ansible.builtin.set_fact:
     infrastructure_proxmox_lxc_host_config_spec: "{{ proxmox_lxc_contract.host_config }}"
 
-- name: Validate required context
-  ansible.builtin.assert:
-    that:
-      - infrastructure_proxmox_lxc_host_config_spec is defined
-      - infrastructure_proxmox_lxc_host_config_spec.hostname is defined
-      - infrastructure_proxmox_lxc_host_config_spec.vmid is defined
-    fail_msg: >-
-      infrastructure_proxmox_lxc_host_config_spec with hostname and vmid is required
-
-- name: Initialize host reconciliation component outcomes
+- name: Start with no changed category
   ansible.builtin.set_fact:
-    infrastructure_proxmox_lxc_host_config_component_results:
-      host_directories:
-        changed: false
-        restart_required: false
-      idmap:
-        changed: false
-        restart_required: false
-      bind_mounts:
-        changed: false
-        restart_required: false
-      nvidia:
-        changed: false
-        restart_required: false
-      wireguard:
-        changed: false
-        restart_required: false
-      sysctls:
-        changed: false
-        restart_required: false
-      features:
-        changed: false
-        restart_required: false
-      rootfs:
-        changed: false
-        restart_required: false
-
-- name: Initialize host reconciliation result
-  ansible.builtin.set_fact:
-    # Public lifecycle output consumed by callers after this role completes.
-    proxmox_lxc_host_config_result:  # noqa: var-naming[no-role-prefix]
-      vmid: "{{ infrastructure_proxmox_lxc_host_config_spec.vmid }}"
-      hostname: "{{ infrastructure_proxmox_lxc_host_config_spec.hostname }}"
-      components: "{{ infrastructure_proxmox_lxc_host_config_component_results }}"
-      overall_changed: false
-      restart_required: false
-      restart_applied: false
+    infrastructure_proxmox_lxc_host_config_changed_categories: []
 
 - name: Determine host-config LXC configuration file path
   ansible.builtin.set_fact:
@@ -102,27 +58,12 @@
     - ansible_check_mode | bool
     - not infrastructure_proxmox_lxc_host_config_file_stat.stat.exists
 
-- name: Apply LXC config file modifications
-  ansible.builtin.include_tasks: config_file.yml
-  when: >-
-    not (
-      ansible_check_mode | bool
-      and not (infrastructure_proxmox_lxc_host_config_file_stat.stat.exists | default(false))
-    )
-  tags:
-    - config_file
-    - idmap
-    - gpu
-    - wireguard
-
-- name: Reconcile pct-managed container settings
-  when:
-    - >-
-      not (
-        ansible_check_mode | bool
-        and not (infrastructure_proxmox_lxc_host_config_file_stat.stat.exists | default(false))
-      )
+- name: Reconcile the container unless check mode has none to compare
+  when: not ansible_check_mode or infrastructure_proxmox_lxc_host_config_file_stat.stat.exists
   block:
+    - name: Apply LXC config file modifications
+      ansible.builtin.include_tasks: config_file.yml
+
     - name: Get current container configuration
       proxmox_pct:
         vmid: "{{ infrastructure_proxmox_lxc_host_config_spec.vmid }}"
@@ -130,40 +71,24 @@
       register: infrastructure_proxmox_lxc_host_config_pct_config
       delegate_to: "{{ proxmox_host_config_delegate }}"
       become: "{{ proxmox_lxc_host_config_become }}"
-      tags:
-        - features
 
     - name: Apply LXC feature flags via pct
       ansible.builtin.include_tasks: features.yml
-      tags:
-        - features
 
     - name: Grow the root disk to its declared size
       ansible.builtin.include_tasks: rootfs.yml
 
-- name: Finalize host reconciliation result
+- name: Publish host reconciliation result
   ansible.builtin.set_fact:
     # Public lifecycle output consumed by callers after this role completes.
     proxmox_lxc_host_config_result:  # noqa: var-naming[no-role-prefix]
       vmid: "{{ infrastructure_proxmox_lxc_host_config_spec.vmid }}"
       hostname: "{{ infrastructure_proxmox_lxc_host_config_spec.hostname }}"
-      components: "{{ infrastructure_proxmox_lxc_host_config_component_results }}"
-      overall_changed: >-
-        {{
-          infrastructure_proxmox_lxc_host_config_component_results
-          | dict2items
-          | selectattr('value.changed')
-          | list
-          | length > 0
-        }}
+      changed_categories: "{{ infrastructure_proxmox_lxc_host_config_changed_categories }}"
+      # Host directories and a grown root disk take effect without one.
       restart_required: >-
-        {{
-          infrastructure_proxmox_lxc_host_config_component_results
-          | dict2items
-          | selectattr('value.restart_required')
-          | list
-          | length > 0
-        }}
+        {{ infrastructure_proxmox_lxc_host_config_changed_categories
+           | difference(['host_directories', 'rootfs']) | length > 0 }}
       restart_applied: false
 
 - name: Check container runtime status for config-file-driven restart
