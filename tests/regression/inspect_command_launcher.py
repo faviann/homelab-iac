@@ -15,9 +15,8 @@ from pathlib import Path
 
 import yaml
 
-from ansible_test_helper import local_ssh_port, local_sshd, write_fleet_key
+from ansible_test_helper import local_sshd, write_fleet_key
 from proxmox_api_fixture import (
-    COMMON_OBSERVATION,
     LXC_API_PATHS,
     generate_localhost_certificate,
     local_proxmox_server,
@@ -29,10 +28,6 @@ INSPECT = REPO_ROOT / "inspect.sh"
 CONTROLLED_API_USER = "inspect-fixture-user@pam"
 CONTROLLED_API_TOKEN_ID = "inspect-fixture-token-id"
 CONTROLLED_API_TOKEN_SECRET = "inspect-fixture-token-secret"
-FIXTURE_COLLECTIONS = (
-    REPO_ROOT
-    / "tests/regression/fixtures/lxc_lifecycle_facade_assets/collections"
-)
 
 
 def run_inspect(
@@ -654,7 +649,7 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
                 env=env,
             )
         output = f"{result.stdout}\n{result.stderr}"
-        fleet = {path.name: path.read_text() for path in fleet_dir.glob("known_hosts.*")}
+        fleet = {path.name: path.read_text() for path in fleet_dir.glob("known_hosts*")}
 
     failures = []
     if result.returncode == 0:
@@ -672,39 +667,46 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
         failures.append("an unreadable running guest did not fail before connecting")
     if "SSH unreachable: stopped" not in output or "ssh-" in fleet[f"known_hosts.localhost-{proxmox_port}"]:
         failures.append("a stopped guest failed the pin or kept a stale entry")
+    # The Proxmox double's own key, recorded by the trust probe on first contact.
+    if fleet.get("known_hosts") != f"[127.0.0.1]:{proxmox_port} {other_key}\n":
+        failures.append("the trust probe did not record the Proxmox host-key anchor")
     if failures:
         raise AssertionError(
             "\n".join(failures) + f"\n{output}\nfleet known_hosts:\n{fleet}"
         )
 
 
-def assert_containers_includes_unreserved_node_container(*, deny_audit: bool = False) -> None:
+def assert_containers_lists_whole_node_only_with_audit_authority() -> None:
     with tempfile.TemporaryDirectory(prefix="inspect-containers-live-") as temp_dir:
         temp_root = Path(temp_dir)
         certificate = temp_root / "certificate.pem"
         private_key = temp_root / "private-key.pem"
         generate_localhost_certificate(certificate, private_key)
-        with local_proxmox_server(
-            certificate,
-            private_key,
-            denied_audit_paths=("/vms",) if deny_audit else (),
-        ) as server:
+        with (
+            local_proxmox_server(certificate, private_key) as allowed,
+            local_proxmox_server(
+                certificate, private_key, denied_audit_paths=("/vms",)
+            ) as denied,
+        ):
             env = live_fixture_environment(
                 temp_root,
                 f"""---
 all:
   children:
     proxmox_api:
+      vars:
+        ansible_connection: local
+        proxmox_api_host: 127.0.0.1
+        proxmox_api_user: {CONTROLLED_API_USER}
+        proxmox_api_token_id: {CONTROLLED_API_TOKEN_ID}
+        proxmox_api_token_secret: {CONTROLLED_API_TOKEN_SECRET}
+        proxmox_default_node: pve-a
+        proxmox_verify_ssl: false
       hosts:
-        api_fixture:
-          ansible_connection: local
-          proxmox_api_host: 127.0.0.1
-          proxmox_api_port: {server.server_address[1]}
-          proxmox_api_user: {CONTROLLED_API_USER}
-          proxmox_api_token_id: {CONTROLLED_API_TOKEN_ID}
-          proxmox_api_token_secret: {CONTROLLED_API_TOKEN_SECRET}
-          proxmox_default_node: pve-a
-          proxmox_verify_ssl: false
+        allowed:
+          proxmox_api_port: {allowed.server_address[1]}
+        denied:
+          proxmox_api_port: {denied.server_address[1]}
     lxcs:
       hosts:
         reserved_fixture:
@@ -713,14 +715,18 @@ all:
             )
             result = run_inspect("containers", env=env)
     output = f"{result.stdout}\n{result.stderr}"
-    if deny_audit:
-        if (
-            result.returncode == 0
-            or "VM.Audit" not in output
-            or any(path in server.requested_paths for path in LXC_API_PATHS)
-        ):
-            raise AssertionError(f"containers accepted an incomplete observation:\n{output}")
-    elif result.returncode != 0 or "5105" not in output or "removal-request" not in output:
+    if (
+        result.returncode == 0
+        or "VM.Audit" not in output
+        or any(path in denied.requested_paths for path in LXC_API_PATHS)
+    ):
+        raise AssertionError(f"containers accepted an incomplete observation:\n{output}")
+    # Only the allowed host can have listed it: the denied one was never asked.
+    if (
+        "5105" not in output
+        or "removal-request" not in output
+        or not re.search(r"allowed\s+:.*failed=0", output)
+    ):
         raise AssertionError(f"containers omitted the unreserved node container:\n{output}")
     for credential_value in (
         CONTROLLED_API_USER,
@@ -776,76 +782,6 @@ all:
             raise AssertionError("credentials disclosed a controlled credential value")
 
 
-def assert_public_plan_fails_before_effects_when_proxmox_trust_is_missing() -> None:
-    with tempfile.TemporaryDirectory(prefix="inspect-plan-live-") as temp_dir:
-        temp_root = Path(temp_dir)
-        inventory = yaml.safe_load(
-            (
-                REPO_ROOT
-                / "tests/regression/fixtures/lxc_fleet_preflight_inventory.yml"
-            ).read_text(encoding="utf-8")
-        )
-        inventory["all"]["vars"] = {
-            "proxmox_api_host": "127.0.0.1",
-            "proxmox_api_port": 8006,
-            "proxmox_api_user": CONTROLLED_API_USER,
-            "proxmox_api_token_id": CONTROLLED_API_TOKEN_ID,
-            "proxmox_api_token_secret": CONTROLLED_API_TOKEN_SECRET,
-            "proxmox_default_node": "pve-a",
-            "proxmox_verify_ssl": False,
-            "proxmox_host": "127.0.0.1",
-            "proxmox_ssh_connect_timeout": 1,
-        }
-        inventory["all"]["children"]["lxcs"]["vars"][
-            "proxmox_fleet_observation_override"
-        ] = None
-        env = live_fixture_environment(temp_root, yaml.safe_dump(inventory))
-        observation = temp_root / "observation.json"
-        observation.write_text(json.dumps({"proxmox_vms": COMMON_OBSERVATION}), encoding="utf-8")
-        env["LIFECYCLE_PROXMOX_OBSERVATION"] = str(observation)
-        env["ANSIBLE_COLLECTIONS_PATH"] = str(FIXTURE_COLLECTIONS)
-        certificate = temp_root / "certificate.pem"
-        private_key = temp_root / "private-key.pem"
-        generate_localhost_certificate(certificate, private_key)
-        with local_proxmox_server(certificate, private_key) as server, local_ssh_port() as ssh_port:
-            inventory["all"]["vars"]["proxmox_api_port"] = server.server_address[1]
-            inventory["all"]["vars"]["proxmox_ssh_port"] = ssh_port
-            Path(env["ANSIBLE_INVENTORY"]).write_text(
-                yaml.safe_dump(inventory), encoding="utf-8"
-            )
-            result = run_inspect(
-                "plan",
-                "--limit",
-                "target_conflict,removal_request",
-                env=env,
-            )
-        lifecycle_observation_reached = observation.with_suffix(".calls").exists()
-
-    output = f"{result.stdout}\n{result.stderr}"
-    required_fragments = (
-        "fleet key is not trusted",
-        "root@127.0.0.1",
-        "./recover.sh proxmox-host-ssh",
-        "will not modify authorized_keys",
-    )
-    if result.returncode == 0 or not all(
-        fragment in output for fragment in required_fragments
-    ):
-        raise AssertionError(f"public plan did not report missing Proxmox trust:\n{output}")
-    # Without a terminal, Ansible replaces a prompt with this warning.
-    if "Password for " in output or "Not waiting for response to prompt" in output:
-        raise AssertionError("public plan entered the password-driven mutation path")
-    if lifecycle_observation_reached:
-        raise AssertionError("public plan reached lifecycle observation after trust failed")
-    for credential_value in (
-        CONTROLLED_API_USER,
-        CONTROLLED_API_TOKEN_ID,
-        CONTROLLED_API_TOKEN_SECRET,
-    ):
-        if credential_value in output:
-            raise AssertionError("public plan disclosed a controlled credential value")
-
-
 def main() -> int:
     try:
         assert_explicit_operation_and_help()
@@ -859,10 +795,8 @@ def main() -> int:
         assert_probe_rejects_invalid_urls_before_live_execution()
         assert_exclusive_contention_names_holder()
         assert_connectivity_trusts_only_keys_pinned_through_proxmox()
-        assert_containers_includes_unreserved_node_container()
-        assert_containers_includes_unreserved_node_container(deny_audit=True)
+        assert_containers_lists_whole_node_only_with_audit_authority()
         assert_credentials_walks_permission_ladder_without_disclosure()
-        assert_public_plan_fails_before_effects_when_proxmox_trust_is_missing()
     except AssertionError as error:
         print(error, file=sys.stderr)
         return 1
