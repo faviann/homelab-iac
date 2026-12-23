@@ -46,8 +46,9 @@
 # enrollment runs only after the trust probe failed, and that check is a login
 # attempt that honours ssh_config, so it could skip installation on the strength
 # of a credential the probe deliberately ignores. Password authentication only,
-# so unrelated agent keys cannot exhaust the server's attempt limit first. The
-# password goes in on stdin because Ansible prepends `environment` values to the
+# so unrelated agent keys cannot exhaust the server's attempt limit first.
+# AddressFamily=inet, as in check_ssh.yml, keeps the password from this machine.
+# It goes in on stdin because Ansible prepends `environment` values to the
 # module's shell command line.
 - name: Enroll fleet key on Proxmox host
   ansible.builtin.command:
@@ -69,6 +70,8 @@
       - "ConnectTimeout={{ proxmox_ssh_connect_timeout }}"
       - -o
       - PreferredAuthentications=password
+      - -o
+      - AddressFamily=inet
       - "{{ proxmox_ssh_user }}@{{ proxmox_host }}"
     stdin: "{{ proxmox_ssh_password.user_input }}"
   changed_when: true

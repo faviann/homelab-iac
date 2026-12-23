@@ -24,6 +24,8 @@
 # something else authenticated; IdentitiesOnly still ignores other agent keys.
 # accept-new records the Proxmox host-key anchor in the fleet known_hosts only
 # when it has none; a key that differs from the anchor fails the probe.
+# AddressFamily=inet for the reason ansible.cfg gives: over IPv6 this machine could
+# answer for a dead Proxmox host, and its key would become the anchor.
 - name: Test fleet key trust on Proxmox host
   ansible.builtin.command:
     argv:
@@ -46,6 +48,8 @@
       - IdentitiesOnly=yes
       - -o
       - PreferredAuthentications=publickey
+      - -o
+      - AddressFamily=inet
       - "{{ proxmox_ssh_user }}@{{ proxmox_host }}"
       - "true"
   register: ssh_key_test
