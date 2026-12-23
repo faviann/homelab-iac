@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import signal
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -585,17 +585,15 @@ class RunPctCommandTimeoutTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.module = load_module()
-        # A controlled pct on PATH: `hang` blocks forever, anything else returns.
+        # A controlled pct on PATH: `hang` blocks with a child on its output
+        # pipes, anything else returns at once.
         temp_dir = tempfile.TemporaryDirectory(prefix="proxmox-pct-unit-")
         self.addCleanup(temp_dir.cleanup)
         fake_pct = Path(temp_dir.name) / "pct"
-        # `hang` blocks; `orphan` leaves a child holding the pipes after the
-        # parent is killed; anything else returns at once.
         fake_pct.write_text(
             "#!/bin/sh\n"
             'case "$1" in\n'
             "  hang) sleep 60 ;;\n"
-            "  orphan) sleep 5 & wait ;;\n"
             "esac\n"
             "echo fixture-ok\n",
             encoding="utf-8",
@@ -606,14 +604,17 @@ class RunPctCommandTimeoutTests(unittest.TestCase):
         os.environ["PATH"] = f"{temp_dir.name}{os.pathsep}{original_path}"
         self.addCleanup(os.environ.__setitem__, "PATH", original_path)
 
-    def test_overrunning_command_is_killed_and_reported_as_failed(self) -> None:
-        started = time.monotonic()
+    def test_overrunning_command_is_killed_with_its_children(self) -> None:
+        # Killing the whole process group ends the child too, so the output is
+        # collected at once. If only pct died, the child would hold the pipes
+        # past the grace period, which is set far beyond any stall of this test.
+        self.module.KILL_GRACE_SECONDS = 30
+
         result = self.module.run_pct_command(module=None, cmd_args=["hang"], kill_after=1)
-        elapsed = time.monotonic() - started
 
         self.assertEqual(result["rc"], self.module.TIMEOUT_RC)
         self.assertIn("execution timeout", result["stderr"])
-        self.assertLess(elapsed, 30)
+        self.assertNotIn("did not release its pipes", result["stderr"])
 
     def test_command_that_answers_within_its_bound_returns_its_output(self) -> None:
         result = self.module.run_pct_command(module=None, cmd_args=["quick"], kill_after=10)
@@ -621,38 +622,20 @@ class RunPctCommandTimeoutTests(unittest.TestCase):
         self.assertEqual(result["rc"], 0)
         self.assertEqual(result["stdout"], "fixture-ok")
 
-    def test_process_group_kill_leaves_no_child_holding_the_pipes(self) -> None:
-        # `orphan` leaves a grandchild on the output pipes. Killing the whole
-        # process group reaps it too, so the output is collected at once. If only
-        # pct died, the grandchild would hold the pipes for its full 5s sleep and
-        # the read would fall through to the "did not release its pipes" path.
-        started = time.monotonic()
-        result = self.module.run_pct_command(
-            module=None, cmd_args=["orphan"], kill_after=1
-        )
-        elapsed = time.monotonic() - started
-
-        self.assertEqual(result["rc"], self.module.TIMEOUT_RC)
-        self.assertNotIn("did not release its pipes", result["stderr"])
-        self.assertIn("execution timeout", result["stderr"])
-        self.assertLess(elapsed, 4)
-
     def test_killpg_fallback_cannot_block_on_orphaned_pipes(self) -> None:
-        # Force kill_process_group down its fallback, where only pct is killed and
-        # a surviving child keeps the pipes open. Reading output must still be
-        # bounded: this is the very hang the timeout exists to prevent.
-        self.module.kill_process_group = lambda proc: proc.kill()
+        # The fallback at its worst: the kill ends nothing, so the pipes stay
+        # open. Reading output must still be bounded: this is the very hang the
+        # timeout exists to prevent.
+        survivors = []
+        self.module.kill_process_group = survivors.append
         self.module.KILL_GRACE_SECONDS = 1
 
-        started = time.monotonic()
-        result = self.module.run_pct_command(
-            module=None, cmd_args=["orphan"], kill_after=1
-        )
-        elapsed = time.monotonic() - started
+        result = self.module.run_pct_command(module=None, cmd_args=["hang"], kill_after=1)
+        os.killpg(survivors[0].pid, signal.SIGKILL)
+        survivors[0].wait()
 
         self.assertEqual(result["rc"], self.module.TIMEOUT_RC)
         self.assertIn("did not release its pipes", result["stderr"])
-        self.assertLess(elapsed, 4)
 
     def test_every_pct_call_detaches_into_its_own_session(self) -> None:
         # Every call is now bounded, so every call must be killable, so every call
