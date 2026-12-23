@@ -1,7 +1,7 @@
 ---
 # Host-key pinning (ADR-0021): the guest's host keys, read through Proxmox by
-# VMID and never over the fleet network, replace the guest's own file in
-# ~/.ansible/known_hosts.d, which ansible.cfg checks strictly. A guest that is
+# VMID and never over the fleet network, replace the guest's own
+# known_hosts file, which ansible.cfg checks strictly. A guest that is
 # not running gets no keys and no failure, because nothing connects to it.
 - name: Read the guest's host keys through Proxmox
   delegate_to: "{{ proxmox_pct_delegate_host }}"
@@ -33,14 +33,6 @@
         - ssh_key_shared_host_keys.rc != 0
         - ssh_key_shared_guest_status.status not in ['stopped', 'absent']
 
-- name: Create the guest host-key directory
-  ansible.builtin.file:
-    path: "{{ lookup('env', 'HOME') }}/.ansible/known_hosts.d"
-    state: directory
-    mode: "0700"
-  check_mode: false
-  delegate_to: localhost
-
 # One file per guest, so runs that overlap never write a file they share. It is
 # named as ssh expands %h-%p in ansible.cfg: the name, lower-cased, and port
 # Ansible connects to now. Those come from hostvars, because delegation rebinds
@@ -56,7 +48,7 @@
       {{ ssh_key_shared_name if ssh_key_shared_port == 22
          else '[' ~ ssh_key_shared_name ~ ']:' ~ ssh_key_shared_port }}
   ansible.builtin.copy:
-    dest: "{{ lookup('env', 'HOME') }}/.ansible/known_hosts.d/{{ ssh_key_shared_name }}-{{ ssh_key_shared_port }}"
+    dest: "{{ lookup('env', 'HOME') }}/.ansible/known_hosts.{{ ssh_key_shared_name }}-{{ ssh_key_shared_port }}"
     mode: "0600"
     content: |
       # {{ inventory_hostname }}

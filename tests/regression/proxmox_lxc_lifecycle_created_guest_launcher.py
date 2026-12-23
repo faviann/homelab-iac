@@ -56,8 +56,7 @@ def main() -> int:
         fleet_key = identity.with_suffix(".pub").read_text()
         (root / "authorized_keys").write_text(fleet_key)
         anchor = home / ".ansible" / "known_hosts"
-        other_guest = home / ".ansible" / "known_hosts.d" / "other-guest.invalid-22"
-        other_guest.parent.mkdir()
+        other_guest = home / ".ansible" / "known_hosts.other-guest.invalid-22"
         anchor.write_text(f"proxmox.invalid {fleet_key}")
         other_guest.write_text(f"other-guest.invalid {fleet_key}")
         bystanders = {path: (path.stat().st_ino, path.read_text()) for path in (anchor, other_guest)}

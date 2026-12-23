@@ -639,9 +639,8 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
             guest_key = " ".join(guest_public_key.read_text().split()[:2])
             other_key = " ".join(other_public_key.read_text().split()[:2])
             pinned_entry = f"[127.0.0.1]:{guest_port}"
-            fleet_dir = home / ".ansible" / "known_hosts.d"
-            fleet_dir.mkdir()
-            (fleet_dir / f"127.0.0.1-{guest_port}").write_text(f"{pinned_entry} {other_key}\n")
+            fleet_dir = home / ".ansible"
+            (fleet_dir / f"known_hosts.127.0.0.1-{guest_port}").write_text(f"{pinned_entry} {other_key}\n")
             result = subprocess.run(
                 [str(INSPECT), "connectivity"],
                 cwd=REPO_ROOT,
@@ -652,14 +651,14 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
                 env=env,
             )
         output = f"{result.stdout}\n{result.stderr}"
-        fleet = {path.name: path.read_text() for path in fleet_dir.iterdir()}
+        fleet = {path.name: path.read_text() for path in fleet_dir.glob("known_hosts.*")}
 
     failures = []
     if result.returncode == 0:
         failures.append("connectivity succeeded although targets were unreachable")
     if "SSH reachable: pinned" not in output:
         failures.append("the pinned guest did not connect over its stale entry")
-    if fleet.get(f"127.0.0.1-{guest_port}") != f"# pinned\n{pinned_entry} {guest_key}\n":
+    if fleet.get(f"known_hosts.127.0.0.1-{guest_port}") != f"# pinned\n{pinned_entry} {guest_key}\n":
         failures.append("pinning did not replace the pinned guest's stale entry")
     if (
         "SSH unreachable: impostor" not in output
@@ -668,7 +667,7 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
         failures.append("the impostor's key was not refused as unreachable")
     if not re.search(r"unreadable\s+:.*failed=1", output) or ": unreadable (" in output:
         failures.append("an unreadable running guest did not fail before connecting")
-    if "SSH unreachable: stopped" not in output or "ssh-" in fleet.get(f"localhost-{proxmox_port}", ""):
+    if "SSH unreachable: stopped" not in output or "ssh-" in fleet.get(f"known_hosts.localhost-{proxmox_port}", ""):
         failures.append("a stopped guest was pinned or failed the pin")
     if failures:
         raise AssertionError(

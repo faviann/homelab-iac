@@ -225,7 +225,7 @@ Agent use of a documented raw command is a separate decision:
 
   The same rule holds for Ansible runs, which check host keys strictly. Each
   run pins every running guest it targets through Proxmox, in the guest's own
-  file under `~/.ansible/known_hosts.d`. The Proxmox host-key anchor is in
+  `~/.ansible/known_hosts.<name>-<port>`. The Proxmox host-key anchor is in
   `~/.ansible/known_hosts`, and `./recover.sh proxmox-host-ssh` alone replaces
   it. A guest that fails on a host-key mismatch, or a Proxmox key that differs
   from the anchor, goes to a person. Never edit, clear, or delete these files,
