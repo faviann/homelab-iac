@@ -144,27 +144,6 @@
     - _docker_agents_static_assets.stat.exists | default(false)
   register: _copy_docker_agents_assets_result
 
-- name: Find markdown/docs in deployed docker config
-  ansible.builtin.find:
-    paths:
-      - "{{ lxc_docker_environment_internal.shared_mount_source }}"
-    patterns:
-      - "README*"
-      - "*.md"
-    recurse: true
-    file_type: file
-  register: _docker_env_docs
-  failed_when: false
-
-- name: Remove markdown/docs from deployed docker config
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: "{{ _docker_env_docs.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path }}"
-  register: _managed_assets_docs_removal
-
 # Ownership-only normalization of the existing bind-mount root; the mount's
 # mode is owned by host provisioning and must not be reset here.
 - name: Ensure shared Docker root ownership is correct # noqa: risky-file-permissions
@@ -196,7 +175,6 @@
           + ([_template_docker_agents_override_result] if _template_docker_agents_override_result is defined else [])
           + ([_managed_assets_docker_agents_override_removal] if _managed_assets_docker_agents_override_removal is defined else [])
           + ([_copy_docker_agents_assets_result] if _copy_docker_agents_assets_result is defined else [])
-          + (_managed_assets_docs_removal.results | default([]))
           + ([_managed_assets_ownership_normalization] if _managed_assets_ownership_normalization is defined else [])
           + ([_managed_assets_stacks_dir] if _managed_assets_stacks_dir is defined else [])
         }}
