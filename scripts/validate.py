@@ -29,8 +29,9 @@ FAST_LAUNCHERS = (
 # pytest's status when it selected no test.
 NO_TESTS = 5
 
-# Not derived from CPU count: many tests start several processes of their own.
-PYTEST_WORKERS = 10
+# Not derived from CPU count: many tests start playbooks of their own, and some
+# give a command only a few seconds.
+PYTEST_WORKERS = 6
 
 USAGE = """\
 Usage: ./validate.sh [operation] [options]
