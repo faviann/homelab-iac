@@ -4,16 +4,18 @@
 from __future__ import annotations
 
 import os
+import pwd
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from ansible_test_helper import ansible_playbook_command
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar, trust_as_template
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ANSIBLE_PLAYBOOK = ansible_playbook_command()
+BASELINE_ROLE = REPO_ROOT / "playbooks/roles/config/lxc_workstation_baseline"
 # The agent tools a healthy workstation must run, each of which production
 # requires to resolve from the managed bin directory.
 AGENT_TOOLS = ("codex", "claude", "pi", "opencode")
@@ -45,11 +47,32 @@ fi
     )
 
 
+def _render_first_login_scripts(temp_root: Path, home: Path) -> None:
+    """Install what first_login.yml names, rendered by Ansible without a playbook."""
+    loader = DataLoader()
+    defaults = loader.load_from_file(
+        str(BASELINE_ROLE / "defaults/main.yml"), trusted_as_template=True
+    )
+    tasks = loader.load_from_file(
+        str(BASELINE_ROLE / "tasks/first_login.yml"), trusted_as_template=True
+    )
+    templar = Templar(loader, defaults | {
+        "workstation_username": home.name,
+        "workstation_home": str(home),
+        "bitwarden_cli_bin_path": str(temp_root / "bin/bw"),
+        "workstation_setup_bin_path": str(temp_root / "bin/workstation-setup"),
+        "workstation_setup_profile_hook_path": str(temp_root / "etc/profile.d/workstation-setup.sh"),
+        "workstation_update_requires_bitwarden": True,
+    })
+    for task in tasks:
+        template = task["ansible.builtin.template"]
+        text = trust_as_template((BASELINE_ROLE / "templates" / template["src"]).read_text())
+        _write_executable(Path(templar.template(template["dest"])), templar.template(text))
+
+
 def _prepare_completed_workstation(temp_root: Path) -> tuple[Path, dict[str, str]]:
-    username = subprocess.run(
-        ["id", "-un"], check=True, text=True, stdout=subprocess.PIPE
-    ).stdout.strip()
-    home = temp_root / "home" / username
+    home = temp_root / "home" / pwd.getpwuid(os.getuid()).pw_name
+    _render_first_login_scripts(temp_root, home)
     bin_dir = home / ".local" / "bin"
     source = home / ".local" / "share" / "chezmoi"
     command_log = temp_root / "commands.log"
@@ -251,34 +274,9 @@ def _assert_no_direct_home_manager_activation(commands: str) -> None:
     )
 
 
-def _render_setup_artifacts(temp_root: Path) -> subprocess.CompletedProcess[str]:
-    """Render the first-login artifacts through the role's own task file.
-
-    The fixture also checks what only the rendered files can show. The
-    scenarios then exercise those files, so a regression in them shows up as
-    the behavior they assert going wrong.
-    """
-    return subprocess.run(
-        [
-            *ANSIBLE_PLAYBOOK,
-            "tests/regression/fixtures/workstation_first_login_setup_contract.yml",
-            "-e",
-            f"temp_root={temp_root}",
-        ],
-        cwd=REPO_ROOT,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False,
-    )
-
-
 def test_workstation_agent_harness_readiness_contract() -> None:
     with tempfile.TemporaryDirectory(prefix="workstation-agent-readiness-") as temp_root:
         root = Path(temp_root)
-        rendered = _render_setup_artifacts(root)
-        assert rendered.returncode == 0, rendered.stdout
-
         home, env = _prepare_completed_workstation(root)
         _write_executable(
             home / ".local" / "bin" / "workstation-update", "#!/bin/sh\nexit 0\n"
@@ -334,9 +332,6 @@ def test_workstation_agent_harness_readiness_contract() -> None:
 
 def test_workstation_configuration_freshness_contract() -> None:
     with tempfile.TemporaryDirectory(prefix="workstation-freshness-") as temp_root:
-        rendered = _render_setup_artifacts(Path(temp_root))
-        assert rendered.returncode == 0, rendered.stdout
-
         root = Path(temp_root)
         home, env = _prepare_completed_workstation(root)
         _write_executable(
@@ -812,9 +807,6 @@ def test_workstation_fresh_bootstrap_authenticates_git_before_cloning() -> None:
     Manager switches, which cannot happen before the clone.
     """
     with tempfile.TemporaryDirectory(prefix="workstation-fresh-bootstrap-") as temp_root:
-        result = _render_setup_artifacts(Path(temp_root))
-        assert result.returncode == 0, result.stdout
-
         root = Path(temp_root)
         home, env = _prepare_completed_workstation(root)
 
@@ -844,9 +836,6 @@ def test_workstation_fresh_bootstrap_authenticates_git_before_cloning() -> None:
 
 def test_workstation_existing_source_regenerates_config_before_applying() -> None:
     with tempfile.TemporaryDirectory(prefix="workstation-existing-source-") as temp_root:
-        result = _render_setup_artifacts(Path(temp_root))
-        assert result.returncode == 0, result.stdout
-
         root = Path(temp_root)
         home, env = _prepare_completed_workstation(root)
         (home / ".local" / "state" / "workstation-setup" / "complete").unlink()
@@ -864,10 +853,6 @@ def test_workstation_existing_source_regenerates_config_before_applying() -> Non
 
 def test_workstation_first_login_setup_contract() -> None:
     with tempfile.TemporaryDirectory(prefix="workstation-first-login-setup-") as temp_root:
-        result = _render_setup_artifacts(Path(temp_root))
-
-        assert result.returncode == 0, result.stdout
-
         root = Path(temp_root)
         home, env = _prepare_completed_workstation(root)
         workstation_update = home / ".local" / "bin" / "workstation-update"
@@ -1014,7 +999,7 @@ def test_workstation_first_login_setup_contract() -> None:
         _write_executable(workstation_update, "#!/bin/sh\nexit 0\n")
         (root / "commands.log").write_text("", encoding="utf-8")
         checker_present_profile = subprocess.run(
-            ["bash", "-c", f'. "{root / "etc/profile.d/workstation-setup.sh"}"'],
+            ["bash", "-c", f'. "{root / "etc/profile.d/workstation-setup.sh"}"; printf %s "$PATH"'],
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1022,7 +1007,10 @@ def test_workstation_first_login_setup_contract() -> None:
             check=False,
         )
         assert checker_present_profile.returncode == 0
-        assert checker_present_profile.stdout == ""
+        # The hook prints nothing itself, so the login PATH starts the output.
+        assert checker_present_profile.stdout.startswith(
+            f"{home}/.local/bin:{home}/.nix-profile/bin:/nix/var/nix/profiles/default/bin:"
+        )
         assert checker_present_profile.stderr == ""
         assert "workstation-update is missing or not executable" not in checker_present_profile.stderr
         assert (root / "commands.log").read_text(encoding="utf-8") == ""
