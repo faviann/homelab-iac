@@ -46,13 +46,15 @@ all:
 """
 
 # Key authentication succeeds only for the fleet private key against the
-# intended target, and only once that target trusts it. Both ssh stubs refuse a
-# call that is not IPv4-only, which could reach this machine (see ansible.cfg).
+# intended target, and only once that target trusts it. Until then ssh says why it
+# failed; proxmox_host_ssh_trust_launcher.py checks a real server's refusals.
+# Both ssh stubs refuse a call that is not IPv4-only, which could reach this
+# machine (see ansible.cfg).
 SSH_STUB = """#!/bin/sh
 case " $* " in *" -o AddressFamily=inet "*) ;; *) exit 255 ;; esac
 case " $* " in *" -i {private} "*) ;; *) exit 255 ;; esac
 case " $* " in *" {target} "*) ;; *) exit 255 ;; esac
-[ -e '{trusted}' ] || exit 255
+[ -e '{trusted}' ] || {{ echo '{failure}' >&2; exit 255; }}
 """
 
 # Records the password sshpass was handed and every live process whose
@@ -150,6 +152,7 @@ def enrollment_run(
     password: str,
     already_trusted: bool,
     grants_trust: bool = True,
+    failure: str = f"{TARGET}: Permission denied (publickey,password).",
 ) -> Run:
     """Run the real enrollment playbook from the given starting trust state."""
     run_root = temp_root / name
@@ -166,6 +169,7 @@ def enrollment_run(
         "private": private,
         "target": TARGET,
         "trusted": trusted,
+        "failure": failure,
         "requests": requests,
         "passwords": passwords,
         "exposed": exposed,
@@ -273,6 +277,35 @@ def main() -> int:
                 "still cannot authenticate",
                 file=sys.stderr,
             )
+            return 1
+
+        # What ssh reports when a busy host accepts the connection and drops it.
+        dropped = (
+            "kex_exchange_identification: Connection closed by remote host\n"
+            f"Connection closed by 127.0.0.1 port {ssh_port}"
+        )
+        unanswered = enrollment_run(
+            temp_root,
+            home,
+            ssh_port,
+            "unanswered",
+            password=password,
+            already_trusted=False,
+            failure=dropped,
+        )
+        if (
+            unanswered.returncode == 0
+            or unanswered.prompted
+            or unanswered.requests
+            # The first line holds the reason; the last only says that it ended.
+            or f"ssh reported: {dropped.splitlines()[0]}" not in " ".join(unanswered.output.split())
+        ):
+            print(
+                "enrollment did not stop and say why when the target never "
+                "answered whether it trusts the fleet key",
+                file=sys.stderr,
+            )
+            print(unanswered.output, file=sys.stderr)
             return 1
 
         trusted = enrollment_run(
