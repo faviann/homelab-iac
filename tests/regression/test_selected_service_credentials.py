@@ -117,7 +117,9 @@ def test_filtered_deployment_preserves_managed_host_assets_without_unselected_cr
     agents.mkdir(parents=True)
     existing_env = "TOKEN=existing-fixture-token\n"
     (agents / ".env").write_text(existing_env)
-    (shared / "README.md").write_text("obsolete deployed documentation\n")
+    app_markdown = shared / "stacks/selected/appdata/README.md"
+    app_markdown.parent.mkdir(parents=True)
+    app_markdown.write_text("written by the app\n")
     retired = shared / "stacks/retired"
     retired.mkdir()
     (retired / "compose.yaml").write_text("services: {}\n")
@@ -177,7 +179,7 @@ def test_filtered_deployment_preserves_managed_host_assets_without_unselected_cr
     assert result.returncode == 0, output
     assert "fixture-selected-value" not in output
     assert not (shared / "stacks/unselected").exists()
-    assert not (shared / "README.md").exists()
+    assert app_markdown.read_text() == "written by the app\n"
     assert stat.S_IMODE(shared.stat().st_mode) == 0o710
     assert stat.S_IMODE((shared / "stacks").stat().st_mode) == 0o755
     assert "TOKEN=${TOKEN}" in (agents / "compose.yml").read_text()
