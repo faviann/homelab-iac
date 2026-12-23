@@ -322,6 +322,8 @@ def test_compose_recovers_redis_routes_after_redis_recreation(
             check=False,
             capture_output=True,
             text=True,
+            # A stopped validation kills this test's process group, not the cleanup.
+            start_new_session=True,
             env={
                 **os.environ,
                 "CF_DNS_API_TOKEN": "<REPLACE_ME>",

@@ -37,7 +37,7 @@ if "scripts.live_dependencies" in argv:
 elif "ansible-lint" in argv:
     step = "lint"
 else:
-    step = "tests"
+    step = "targets" if "--collect-only" in argv else "tests"
 with open("calls", "a") as calls:
     calls.write(json.dumps({{
         "step": step,
@@ -295,9 +295,22 @@ def test_tests_forwards_its_targets_and_leaves_the_launchers_out(
 ) -> None:
     validate.run("tests", *target)
 
-    assert validate.steps == ["collections", "tests"]
-    for call in validate.calls[1:]:
-        assert call["argv"][-1 - len(target) :] == [f"--ignore={LAUNCHER_TESTS}", *target]
+    assert validate.steps == ["collections", *(["targets"] if target else []), "tests"]
+    assert validate.calls[-1]["argv"][-1 - len(target) :] == [f"--ignore={LAUNCHER_TESTS}", *target]
+
+
+@pytest.mark.parametrize(
+    "target", ["tests/unit/test_missing.py", "tests/regression/test_validate_command.py::test_missing"]
+)
+def test_a_target_pytest_cannot_find_exits_4_and_is_named(validate: Validate, target: str) -> None:
+    # The real pytest, because the fake one cannot lose the error as workers do.
+    result = validate.run(
+        "tests", target, targets=f"exec {sys.executable} -m pytest --collect-only -qq {REPO_ROOT / target}"
+    )
+
+    assert result.returncode == 4
+    assert target in result.stdout + result.stderr
+    assert "tests" not in validate.steps
 
 
 @pytest.mark.parametrize(

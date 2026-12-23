@@ -120,7 +120,12 @@ def plan(options: argparse.Namespace) -> list[Stage]:
     if options.operation == "tests":
         # Each lifecycle launcher has its own operation, so the suite leaves
         # them out unless a target names their file.
-        return [[COLLECTIONS], [pytest_step(f"--ignore={LAUNCHER_TESTS}", *options.targets)]]
+        stages = [[COLLECTIONS], [pytest_step(f"--ignore={LAUNCHER_TESTS}", *options.targets)]]
+        if options.targets:
+            # With workers, pytest says nothing about a target it cannot find.
+            collect = uv_run("pytest", "--collect-only", "-qq", *options.targets)
+            stages.insert(1, [Step("test targets", collect)])
+        return stages
     launchers = LAUNCHERS if options.full else options.only or FAST_LAUNCHERS
     return [[pytest_step(
         *(["--exitfirst"] if options.fail_fast else []),
@@ -189,7 +194,7 @@ def run_stage(stage: Stage, environment: Mapping[str, str], scratch: Path) -> di
             if not stopping:
                 statuses[step.name] = status
             if step is LINT and status:
-                stop(signal.SIGTERM)
+                stop(signal.SIGINT)  # as Ctrl-C does, so that a test still cleans up
     if interrupted_by:
         raise SystemExit(128 + interrupted_by)
     return statuses
