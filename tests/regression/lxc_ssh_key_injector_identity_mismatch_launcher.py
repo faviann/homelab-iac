@@ -38,6 +38,7 @@ def main() -> int:
             "      absent)\n"
             "        echo \"Configuration file 'nodes/pve-a/lxc/$2.conf' does not exist\" >&2\n"
             "        exit 2 ;;\n"
+            "      empty) exit 0 ;;\n"
             "      unreadable) echo 'ipcc_send_rec failed: Connection refused' >&2; exit 111 ;;\n"
             "    esac\n"
             "    echo \"status: $PCT_TEST_STATUS\"\n"
@@ -94,25 +95,26 @@ def main() -> int:
                 return 1
 
         # An unreadable status says nothing about the container. Taken for an
-        # absent one, it would skip the key and still report success.
-        pct_log.write_text("")
-        env["PCT_TEST_STATUS"] = "unreadable"
-        unreadable = subprocess.run(
-            [*ANSIBLE_PLAYBOOK, str(PLAYBOOK)],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        calls = pct_log.read_text().splitlines()
-        if (
-            unreadable.returncode == 0
-            or "ipcc_send_rec failed" not in unreadable.stdout
-            or calls != ["status 4206"]
+        # absent one, it would skip the key and still report success. The failed
+        # read runs in check mode, where nothing after it would stop the run.
+        for runtime_state, reason, arguments in (
+            ("unreadable", "ipcc_send_rec failed", ["--check"]),
+            ("empty", "unknown pct status", []),
         ):
-            print(f"an unreadable status did not stop the bootstrap: {calls}", file=sys.stderr)
-            print(f"{unreadable.stdout}\n{unreadable.stderr}", file=sys.stderr)
-            return 1
+            pct_log.write_text("")
+            env["PCT_TEST_STATUS"] = runtime_state
+            proc = subprocess.run(
+                [*ANSIBLE_PLAYBOOK, str(PLAYBOOK), *arguments],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            calls = pct_log.read_text().splitlines()
+            if proc.returncode == 0 or reason not in proc.stdout or calls != ["status 4206"]:
+                print(f"{runtime_state} status did not stop the bootstrap: {calls}", file=sys.stderr)
+                print(f"{proc.stdout}\n{proc.stderr}", file=sys.stderr)
+                return 1
 
         pct_log.write_text("")
         env["PCT_TEST_STATUS"] = "running"
