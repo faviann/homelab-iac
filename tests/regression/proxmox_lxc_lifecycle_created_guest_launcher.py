@@ -8,6 +8,9 @@ it. Host-key checking stays on: the session succeeds only because the run pins
 the keys the Proxmox host double reads from the guest after creating it. The
 second guest never obtains an address and fails by vmid, not by name
 resolution. The fixture playbook asserts both outcomes.
+
+Two live commands can pin at the same time, so pinning the guest must not
+rewrite the Proxmox anchor's file or another guest's.
 """
 
 from __future__ import annotations
@@ -50,7 +53,13 @@ def main() -> int:
         state_dir.mkdir()
         cache_dir.mkdir()
         identity = write_fleet_key(home)
-        (root / "authorized_keys").write_text(identity.with_suffix(".pub").read_text())
+        fleet_key = identity.with_suffix(".pub").read_text()
+        (root / "authorized_keys").write_text(fleet_key)
+        anchor = home / ".ansible" / "known_hosts"
+        other_guest = home / ".ansible" / "known_hosts.other-guest.invalid-22"
+        anchor.write_text(f"proxmox.invalid {fleet_key}")
+        other_guest.write_text(f"other-guest.invalid {fleet_key}")
+        bystanders = {path: (path.stat().st_ino, path.read_text()) for path in (anchor, other_guest)}
         for vmid in (ADDRESSED, UNADDRESSED):
             (state_dir / f"{vmid}.state").write_text("absent", encoding="utf-8")
             (state_dir / f"{vmid}.events").write_text("", encoding="utf-8")
@@ -100,6 +109,15 @@ def main() -> int:
             print("the lifecycle fixture did not publish the expected results", file=sys.stderr)
             sshd_log = (root / "sshd.log").read_text(encoding="utf-8")
             print(f"{proc.stdout}\n{proc.stderr}\nsshd:\n{sshd_log}", file=sys.stderr)
+            return 1
+        rewritten = [
+            f"{path.name}:\n{path.read_text()}"
+            for path, before in bystanders.items()
+            if (path.stat().st_ino, path.read_text()) != before
+        ]
+        if rewritten:
+            print("pinning one guest rewrote a file it shares with others", file=sys.stderr)
+            print("\n".join(rewritten), file=sys.stderr)
             return 1
 
     print(

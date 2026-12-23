@@ -172,6 +172,9 @@ no supported command executes targets concurrently.
 requirement, or operator purpose. Related work goes into an existing command
 as an operation or option.
 
+**A live operation** is one row in `scripts/live_operations.py`. The row holds
+its playbook, lock class, options, and what it consumes.
+
 **The internal-call rule.** A script may call `uv run --locked <tool>` directly
 if and only if that call contacts no managed host. Anything that contacts a
 managed host goes through `scripts/live_execution.py`, which owns the lock,
@@ -223,12 +226,13 @@ Agent use of a documented raw command is a separate decision:
   fails: report it to a person, never clear it with `ssh-keygen -R`. IPv4 keeps
   a dead target from falling back to this machine, as in `ansible.cfg`.
 
-  The same rule holds for Ansible runs, which check host keys strictly against
-  the fleet file `~/.ansible/known_hosts`. Each run pins every running guest
-  there through Proxmox, and `./recover.sh proxmox-host-ssh` alone replaces the
-  Proxmox host-key anchor. A guest that fails on a host-key mismatch, or a
-  Proxmox key that differs from the anchor, goes to a person. Never edit, clear,
-  or delete the fleet file, and never turn host-key checking off.
+  The same rule holds for Ansible runs, which check host keys strictly. Each
+  run pins every running guest it targets through Proxmox, in the guest's own
+  `~/.ansible/known_hosts.<name>-<port>`. The Proxmox host-key anchor is in
+  `~/.ansible/known_hosts`, and `./recover.sh proxmox-host-ssh` alone replaces
+  it. A guest that fails on a host-key mismatch, or a Proxmox key that differs
+  from the anchor, goes to a person. Never edit, clear, or delete these files,
+  and never turn host-key checking off.
 
 - **Boundary:** observational. Non-secret files, logs, processes, memory,
   disks, networking, and service state may be inspected without asking for

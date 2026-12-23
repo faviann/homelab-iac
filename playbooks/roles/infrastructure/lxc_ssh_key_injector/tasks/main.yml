@@ -17,7 +17,8 @@
       infrastructure/lxc_ssh_key_injector requires an explicit guest-bootstrap
       mapping containing vmid, hostname, and pubkey.
 
-# In check mode the derived state below ignores pct status.
+# The module answers absent only when Proxmox says so, and fails on any other
+# error, so an unreadable status stops the run here.
 - name: Check if container exists on Proxmox
   proxmox_pct:
     vmid: "{{ lxc_ssh_key_injector_guest_bootstrap.vmid }}"
@@ -26,7 +27,6 @@
   delegate_to: "{{ lxc_ssh_key_injector_delegate_host }}"
   vars:
     ansible_user: "{{ lxc_ssh_key_injector_delegate_user }}"
-  ignore_errors: true
 
 - name: Derive container runtime state from pct status
   ansible.builtin.set_fact:
@@ -34,11 +34,7 @@
       {{
         'check_mode'
         if ansible_check_mode | bool
-        else (
-        'absent'
-        if _container_status.rc != 0
-        else (_container_status.status | default('unknown', true))
-        )
+        else _container_status.status | default('unknown', true)
       }}
 
 - name: Observe existing container identity

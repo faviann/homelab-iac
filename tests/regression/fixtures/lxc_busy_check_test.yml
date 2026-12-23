@@ -1,56 +1,4 @@
 ---
-- name: Seed running LXCs with deployed stacks and repo stack sources
-  hosts: lxcs
-  connection: local
-  gather_facts: false
-  tasks:
-    - name: Model a running Debian 12 container and the deferral an earlier host recorded
-      ansible.builtin.copy:
-        dest: "{{ lifecycle_test_state_dir }}/{{ busy_check_vmid }}.{{ item.key }}"
-        content: "{{ item.value }}"
-        mode: "0600"
-      loop: "{{ {'state': 'running', 'events': '', 'conf': '', 'deferrals': busy_check_earlier_deferral ~ '\n'} | dict2items }}"
-      delegate_to: localhost
-
-    - name: Create source and deployed stack directories
-      ansible.builtin.file:
-        path: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/{{ item.0 }}/{{ item.1 }}"
-        state: directory
-        mode: "0755"
-      loop: "{{ ['source', 'shared/stacks'] | product(busy_check_fixture_stacks.keys() | list + ['plain']) | list }}"
-      delegate_to: localhost
-
-    - name: Write repo compose sources, declaring a busy check where the fixture has one
-      ansible.builtin.copy:
-        dest: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/source/{{ item.key }}/compose.yaml"
-        content: >-
-          {{
-            {'services': {'worker': {'image': 'fixture/' ~ item.key ~ ':new'}}}
-            | combine({'x-busy-check': item.value} if item.value else {})
-            | to_nice_yaml
-          }}
-        mode: "0644"
-      loop: "{{ busy_check_fixture_stacks | combine({'plain': {}}) | dict2items }}"
-      delegate_to: localhost
-
-    - name: Write the extra repo files the fixture asks for
-      ansible.builtin.copy:
-        dest: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/source/{{ item.stack }}/{{ item.name }}"
-        content: "{{ item.content }}"
-        mode: "0644"
-      loop: "{{ busy_check_fixture_files }}"
-      loop_control:
-        label: "{{ item.stack }}/{{ item.name }}"
-      delegate_to: localhost
-
-    - name: Write the compose files the running containers were started from
-      ansible.builtin.copy:
-        dest: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/shared/stacks/{{ item }}/compose.yaml"
-        content: "deployed-before-run\n"
-        mode: "0644"
-      loop: "{{ busy_check_fixture_stacks.keys() | list + ['plain'] }}"
-      delegate_to: localhost
-
 # The phases below mirror playbooks/lifecycle-lxcs.yml. Importing that
 # playbook would resolve roles from playbooks/roles first and bypass the
 # guest-configuration test doubles.
@@ -124,7 +72,6 @@
 
 - name: Assert busy checks protected only the busy stacks and their hosts
   hosts: lxcs
-  connection: local
   gather_facts: false
   vars:
     # Stack lines read <host>/<stack>: ...; a host's own line has no /<stack>.
@@ -140,10 +87,18 @@
     shared_stacks: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/shared/stacks"
     host_steps: [api_reconciliation, host_reconciliation, docker_runtime, nvidia_runtime, apt_upgrade, reboot]
   tasks:
+    - name: Assert every host was targeted and got its guest configuration
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname in hostvars.localhost.proxmox_lifecycle_target_hosts
+          - lxc_lifecycle_result.outcome.status == 'configured'
+          - "'guest_configuration' in events"
+        fail_msg: "{{ inventory_hostname }}: {{ lxc_lifecycle_result.outcome }}, events {{ events }}"
+
     - name: Assert host steps ran only on hosts that were not deferred
       ansible.builtin.assert:
         that: >-
-          (host_steps | intersect(events) | length == 0)
+          ((host_steps + ['container_transition']) | intersect(events) | length == 0)
           if host_deferred | bool
           else (host_steps | difference(events) | length == 0)
         fail_msg: "{{ inventory_hostname }} host steps: {{ events }}"
@@ -162,10 +117,10 @@
           - lookup('ansible.builtin.file', shared_stacks ~ '/' ~ item ~ '/compose.yaml') != 'deployed-before-run'
           - (shared_stacks ~ '/' ~ item ~ ' | compose -p ' ~ item ~ ' up -d') in docker_calls
         fail_msg: "{{ inventory_hostname }}/{{ item }} was not deployed"
-      loop: "{{ busy_check_fixture_stacks.keys() | list | difference(deferred_stacks) + ['plain'] }}"
+      loop: "{{ busy_check_fixture_stacks | difference(deferred_stacks) }}"
       when: docker_enabled | bool
 
-    - name: Assert host probes ran only where declared, without the override, on running hosts
+    - name: Assert host probes ran only where declared and without the override
       ansible.builtin.assert:
         that: >-
           (lifecycle_test_state_dir ~ '/' ~ inventory_hostname ~ '.probed') is exists
@@ -174,16 +129,18 @@
         fail_msg: "{{ inventory_hostname }} host probe ran when it should not have, or did not run"
 
     # Stack sync's restart probe also lists containers, filtered to non-one-off ones.
+    # A rejected declaration defers its stack without a probe.
     - name: Assert only declared stacks were probed, and only without the override
       ansible.builtin.assert:
         that: >-
           (probe_calls | length > 0)
-          == (item.value | length > 0 and not (lxc_busy_check_override | default(false)))
+          == ('x-busy-check' in item.value and item.key != 'rejected-app'
+              and not (lxc_busy_check_override | default(false)))
         fail_msg: "{{ inventory_hostname }}/{{ item.key }} probe calls: {{ probe_calls }}"
       vars:
         probe_calls: >-
           {{ docker_calls | select('search', '\| (ps (?!.*oneoff).*project=|exec cid-)' ~ (item.key | regex_escape) ~ '( |$)') | list }}
-      loop: "{{ busy_check_fixture_stacks | combine({'plain': {}}) | dict2items }}"
+      loop: "{{ busy_check_fixture_stacks | dict2items }}"
 
     - name: Assert the deferral file keeps the earlier host's line and adds this host's
       ansible.builtin.assert:

@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import yaml
 from ansible_test_helper import ansible_playbook_command
 
 
@@ -21,9 +22,32 @@ PLAYBOOK = FIXTURES / "lxc_busy_check_test.yml"
 ANSIBLE_PLAYBOOK = ansible_playbook_command(supplies_own_inventory=True)
 
 
+def seed(state_dir: Path) -> None:
+    """Model the containers, and the stacks deployed in them, that the inventory describes."""
+    lxcs = yaml.safe_load(INVENTORY.read_text(encoding="utf-8"))["all"]["children"]["lxcs"]
+    for container in lxcs["vars"]["proxmox_fleet_observation_override"]["containers"]:
+        (state_dir / f"{container['vmid']}.state").write_text(container["status"], encoding="utf-8")
+    for name, host_vars in lxcs["hosts"].items():
+        host = lxcs["vars"] | host_vars
+        (state_dir / f"{host['busy_check_vmid']}.events").touch()
+        (state_dir / f"{host['busy_check_vmid']}.deferrals").write_text(
+            f"{host['busy_check_earlier_deferral']}\n", encoding="utf-8"
+        )
+        for stack, extra in host["busy_check_fixture_stacks"].items():
+            repo = {"services": {"worker": {"image": f"fixture/{stack}:new"}}} | extra
+            for directory, content in (
+                ("source", yaml.safe_dump(repo)),
+                ("shared/stacks", "deployed-before-run\n"),
+            ):
+                compose = state_dir / name / directory / stack / "compose.yaml"
+                compose.parent.mkdir(parents=True)
+                compose.write_text(content, encoding="utf-8")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="lxc-busy-check-") as temp_dir:
         state_dir = Path(temp_dir)
+        seed(state_dir)
         docker_log = state_dir / "docker.log"
         docker_log.write_text("", encoding="utf-8")
 

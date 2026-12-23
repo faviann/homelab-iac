@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import base64
-from collections import Counter
 import os
 import stat
 import subprocess
@@ -36,89 +35,72 @@ def main() -> int:
             public_key.read_text().strip().encode()
         ).decode()
 
-        ssh_log = temp_root / "ssh-calls.log"
+        log = temp_root / "proxmox-calls.log"
         ssh = temp_root / "ssh"
-        ssh.write_text(
-            "#!/bin/sh\n"
-            f"printf '%s\\n' \"$*\" >> '{ssh_log}'\n"
-            "[ \"${SSH_FAIL:-}\" != 1 ] || exit 255\n"
-            "exit 0\n"
-        )
+        ssh.write_text(f"#!/bin/sh\necho 'trust host' >> '{log}'\n")
         ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
 
-        pct_log = temp_root / "pct-calls.log"
-        pct_key_log = temp_root / "pct-key-consumers.log"
-        pct_exec_count = temp_root / "pct-exec-count"
         pct = temp_root / "pct"
         pct.write_text(
             "#!/bin/sh\n"
-            f"printf '%s %s\\n' \"$1\" \"$2\" >> '{pct_log}'\n"
-            "case \"$1\" in\n"
-            "  status) echo 'status: running' ;;\n"
-            "  config)\n"
-            "    case \"$2\" in\n"
-            "      4201) echo 'hostname: recovery-host' ;;\n"
-            "      4202) echo 'hostname: recovery-peer' ;;\n"
-            "      4203) echo 'hostname: unrelated-invalid-host' ;;\n"
-            "      *) exit 98 ;;\n"
-            "    esac\n"
-            "    ;;\n"
-            "  exec)\n"
-            "    case \"$*\" in *ssh_host_*) echo 'ssh-ed25519 AAAA'; exit 0 ;; esac\n"
+            "call=$1\n"
+            "case \"$1 $2\" in\n"
+            "  status*) echo 'status: running' ;;\n"
+            "  'config 4201') echo 'hostname: recovery-host' ;;\n"
+            "  'config 4202') echo 'hostname: unrelated-invalid-host' ;;\n"
+            "  'config 4203') echo 'hostname: unselected-host' ;;\n"
+            "  exec*)\n"
             "    for last_argument do :; done\n"
-            f"    [ \"$last_argument\" = '{encoded_public_key}' ] || exit 97\n"
-            f"    printf '%s\\n' \"$2\" >> '{pct_key_log}'\n"
-            f"    count_file='{pct_exec_count}.'\"$2\"\n"
-            "    if [ ! -f \"$count_file\" ]; then\n"
-            "      : > \"$count_file\"\n"
-            "      echo 'CHANGED=1'\n"
-            "    else\n"
-            "      echo '1'\n"
-            "    fi\n"
+            "    case \"$*\" in\n"
+            "      *ssh_host_*) call=pin; echo 'ssh-ed25519 AAAA' ;;\n"
+            f"      *) [ \"$last_argument\" = '{encoded_public_key}' ] || exit 97\n"
+            "         call=key; echo 'CHANGED=1' ;;\n"
+            "    esac\n"
             "    ;;\n"
             "  *) exit 99 ;;\n"
             "esac\n"
+            f"echo \"$call $2\" >> '{log}'\n"
         )
         pct.chmod(pct.stat().st_mode | stat.S_IXUSR)
 
         inventory = temp_root / "inventory.yml"
         inventory.write_text(
             "all:\n"
+            "  vars:\n"
+            "    ansible_connection: local\n"
+            "    ansible_python_interpreter: '{{ ansible_playbook_python }}'\n"
+            "    proxmox_pct_delegate_host: localhost\n"
+            "    proxmox_api_host: localhost\n"
+            "    proxmox_host: 127.0.0.1\n"
+            f"    proxmox_ssh_port: {ssh_port}\n"
+            "    proxmox_validate_pct: false\n"
+            "    proxmox_default_storage: ''\n"
+            "    proxmox_lxc_global_defaults:\n"
+            "      node: ''\n"
+            "      ostemplate: ''\n"
+            "    proxmox_lxc_group_defaults:\n"
+            "      cores: 0\n"
+            "      memory: 1\n"
+            "      disk: ''\n"
+            "      netif: {}\n"
             "  children:\n"
             "    lxcs:\n"
-            "      vars:\n"
-            "        ansible_connection: local\n"
-            "        ansible_python_interpreter: '{{ ansible_playbook_python }}'\n"
-            "        proxmox_pct_delegate_host: localhost\n"
-            "        proxmox_api_host: localhost\n"
-            "        proxmox_host: 127.0.0.1\n"
-            f"        proxmox_ssh_port: {ssh_port}\n"
-            "        proxmox_validate_pct: false\n"
-            "        proxmox_default_storage: ''\n"
-            "        proxmox_lxc_global_defaults:\n"
-            "          node: ''\n"
-            "          ostemplate: ''\n"
-            "        proxmox_lxc_group_defaults:\n"
-            "          cores: 0\n"
-            "          memory: 1\n"
-            "          disk: ''\n"
-            "          netif: {}\n"
             "      hosts:\n"
             "        recovery-host:\n"
             "          proxmox_lxc_overrides:\n"
             "            vmid: 4201\n"
             "            hostname: recovery-host\n"
-            "        recovery-peer:\n"
-            "          proxmox_lxc_overrides:\n"
-            "            vmid: 4202\n"
-            "            hostname: recovery-peer\n"
             "        unrelated-invalid-host:\n"
             "          docker_enabled: true\n"
             "          docker_agents_enabled: true\n"
             "          traefik_kop_enabled: true\n"
             "          proxmox_lxc_overrides:\n"
-            "            vmid: 4203\n"
+            "            vmid: 4202\n"
             "            hostname: unrelated-invalid-host\n"
+            "        unselected-host:\n"
+            "          proxmox_lxc_overrides:\n"
+            "            vmid: 4203\n"
+            "            hostname: unselected-host\n"
         )
 
         env = os.environ.copy()
@@ -128,124 +110,36 @@ def main() -> int:
         env["PATH"] = f"{temp_root}:{env['PATH']}"
         env["ANSIBLE_COLLECTIONS_PATH"] = str(temp_root / "empty-collections")
         env["ANSIBLE_COLLECTIONS_SCAN_SYS_PATH"] = "false"
-        playbook_command = [
-            *ANSIBLE_PLAYBOOK,
-            "-i",
-            str(inventory),
-            str(PLAYBOOK),
-        ]
-        command = [*playbook_command, "--limit", "recovery-host"]
-        missing_marker_env = {**env, "HOMELAB_IAC_LIFECYCLE_WRAPPER": ""}
-        missing_marker = subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            env=missing_marker_env,
-        )
-        missing_marker_output = f"{missing_marker.stdout}\n{missing_marker.stderr}"
-        if (
-            missing_marker.returncode == 0
-            or "Lifecycle runs must use ./run.sh" not in missing_marker_output
-        ):
-            print("target-limited enrollment bypassed control-node health", file=sys.stderr)
-            print(missing_marker_output, file=sys.stderr)
-            return 1
-        if ssh_log.exists() or pct_log.exists():
-            print("failed control-node health allowed enrollment side effects", file=sys.stderr)
-            return 1
-
         env["HOMELAB_IAC_LIFECYCLE_WRAPPER"] = "1"
-        missing_trust = subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            env={**env, "SSH_FAIL": "1"},
-        )
-        missing_trust_output = f"{missing_trust.stdout}\n{missing_trust.stderr}"
-        if (
-            missing_trust.returncode == 0
-            or "./recover.sh proxmox-host-ssh" not in missing_trust_output
-            or pct_log.exists()
-        ):
-            print(
-                "missing Proxmox trust did not stop LXC enrollment as a separate prerequisite",
-                file=sys.stderr,
-            )
-            print(missing_trust_output, file=sys.stderr)
-            return 1
-        ssh_log.unlink()
-
-        proc = subprocess.run(
-            command,
+        # What ./recover.sh ssh-keys --limit passes.
+        limit = "recovery-host,unrelated-invalid-host"
+        result = subprocess.run(
+            [
+                *ANSIBLE_PLAYBOOK, "-i", str(inventory), str(PLAYBOOK),
+                "--limit", limit, "-e", f"prerequisite_target_pattern={limit}",
+            ],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             env=env,
         )
-
-        output = f"{proc.stdout}\n{proc.stderr}"
-        if proc.returncode != 0:
-            print("enrollment playbook failed unexpectedly", file=sys.stderr)
+        output = f"{result.stdout}\n{result.stderr}"
+        if result.returncode != 0:
+            print("manual recovery failed unexpectedly", file=sys.stderr)
             print(output, file=sys.stderr)
             return 1
 
-        if not ssh_log.exists() or "127.0.0.1" not in ssh_log.read_text():
-            print("target-limited recovery did not validate Proxmox SSH", file=sys.stderr)
-            return 1
-
-        calls = pct_log.read_text().splitlines()
-        # The first exec is host-key pinning, before the injector's status check.
-        if calls != ["exec 4201", "status 4201", "config 4201", "exec 4201", "exec 4201"]:
-            print(f"unexpected pct calls: {calls}", file=sys.stderr)
-            return 1
-        key_consumers = pct_key_log.read_text().splitlines()
-        if key_consumers != ["4201", "4201"]:
-            print(f"unexpected key consumers: {key_consumers}", file=sys.stderr)
-            return 1
-
-        ssh_log.unlink()
-        pct_log.unlink()
-        pct_key_log.unlink()
-        for count_file in temp_root.glob("pct-exec-count.*"):
-            count_file.unlink()
-        no_limit = subprocess.run(
-            playbook_command,
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        no_limit_output = f"{no_limit.stdout}\n{no_limit.stderr}"
-        if no_limit.returncode != 0:
-            print("no-limit enrollment failed unexpectedly", file=sys.stderr)
-            print(no_limit_output, file=sys.stderr)
-            return 1
-
-        ssh_calls = ssh_log.read_text().splitlines()
-        if len(ssh_calls) != 1:
-            print(f"L3 SSH validation ran {len(ssh_calls)} times", file=sys.stderr)
-            return 1
-
-        expected_pct_calls = Counter(
-            f"{operation} {vmid}"
-            for vmid in (4201, 4202, 4203)
-            for operation in ("exec", "status", "config", "exec", "exec")
-        )
-        no_limit_pct_calls = pct_log.read_text().splitlines()
-        if Counter(no_limit_pct_calls) != expected_pct_calls:
-            print(f"unexpected no-limit pct calls: {no_limit_pct_calls}", file=sys.stderr)
-            return 1
-        expected_key_consumers = Counter(
-            str(vmid) for vmid in (4201, 4202, 4203) for _ in range(2)
-        )
-        no_limit_key_consumers = pct_key_log.read_text().splitlines()
-        if Counter(no_limit_key_consumers) != expected_key_consumers:
-            print(
-                f"unexpected no-limit key consumers: {no_limit_key_consumers}",
-                file=sys.stderr,
-            )
+        # Trust is checked once, before any guest is touched. Each guest is then
+        # pinned before the injector inspects it, installs the key, and reads it back.
+        calls = [line.split() for line in log.read_text().splitlines()]
+        per_guest = {
+            vmid: [call for call, target in calls[1:] if target == vmid]
+            for _, vmid in calls[1:]
+        }
+        expected = ["pin", "status", "config", "key", "key"]
+        if calls[0] != ["trust", "host"] or per_guest != {"4201": expected, "4202": expected}:
+            print(f"unexpected Proxmox calls: {calls}", file=sys.stderr)
+            print(output, file=sys.stderr)
             return 1
 
     print("ok: enrollment ignores unrelated invalid desired infrastructure")

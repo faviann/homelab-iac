@@ -25,11 +25,19 @@ all:
         proxmox_lifecycle_intent: provision_only
         proxmox_fleet_observation_override:
           containers: []
+        # The lifecycle must pass its compiled guest-bootstrap slice over this.
+        lxc_ssh_key_injector_guest_bootstrap:
+          vmid: 9999
+          hostname: ambient-host
+          pubkey: ssh-ed25519 AAAAAMBIENT ambient@test
       hosts:
-        wiring_target:
+        # First, so that a run which stops after one LXC never reaches the target.
+        wiring_peer:
+          proxmox_lifecycle_intent: validate_only
+          proxmox_api_token_secret: "{{ lifecycle_wiring_peer_token | default('controlled-api-token') }}"
           proxmox_lxc:
-            vmid: 7201
-            hostname: wiring-target
+            vmid: 7202
+            hostname: wiring-peer
             node: pve-a
             ostemplate: local:vztmpl/debian-12-standard_12.2-1_amd64.tar.zst
             cores: 1
@@ -38,11 +46,10 @@ all:
             netif:
               net0: name=eth0,bridge=vmbr0,ip=dhcp
             pubkey: ssh-ed25519 AAAAAWIRING lifecycle@test
-        wiring_peer:
-          proxmox_api_token_secret: "{{ lifecycle_wiring_peer_token | default('controlled-api-token') }}"
+        wiring_target:
           proxmox_lxc:
-            vmid: 7202
-            hostname: wiring-peer
+            vmid: 7201
+            hostname: wiring-target
             node: pve-a
             ostemplate: local:vztmpl/debian-12-standard_12.2-1_amd64.tar.zst
             cores: 1
