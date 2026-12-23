@@ -46,8 +46,10 @@ all:
 """
 
 # Key authentication succeeds only for the fleet private key against the
-# intended target, and only once that target trusts it.
+# intended target, and only once that target trusts it. Both ssh stubs refuse a
+# call that is not IPv4-only, which could reach this machine (see ansible.cfg).
 SSH_STUB = """#!/bin/sh
+case " $* " in *" -o AddressFamily=inet "*) ;; *) exit 255 ;; esac
 case " $* " in *" -i {private} "*) ;; *) exit 255 ;; esac
 case " $* " in *" {target} "*) ;; *) exit 255 ;; esac
 [ -e '{trusted}' ] || exit 255
@@ -71,6 +73,7 @@ exec "$@" < /dev/null
 # the request named the fleet key and target, and then grants trust.
 SSH_COPY_ID_STUB = """#!/bin/sh
 printf '%s\\n' "$*" >> '{requests}'
+case " $* " in *" -o AddressFamily=inet "*) ;; *) exit 255 ;; esac
 identity=
 for arg in "$@"; do
   [ "$previous" = -i ] && identity="${{arg%.pub}}"
