@@ -49,7 +49,7 @@ A live operation that cannot take the machine-local lock exits 75 at once and ne
 rg "failed=|unreachable=|FAILED|changed=" /tmp/<task>.log
 ```
 
-Before handoff, always run `./validate.sh` with no arguments (about 4 minutes). A targeted run never substitutes, with one exception. When every path in `git diff --name-only origin/main...HEAD` and `git status --short` ends in `.md`, and none is under `playbooks/`, run only the two tests a Markdown edit can fail:
+Before handoff, always run `./validate.sh` with no arguments (about 3 minutes). A targeted run never substitutes, with one exception. When every path in `git diff --name-only origin/main...HEAD` and `git status --short` ends in `.md`, and none is under `playbooks/`, run only the two tests a Markdown edit can fail:
 
 ```bash
 ./validate.sh tests tests/unit/test_workstation_mcp_auth_proxy_contract.py tests/regression/test_vault_command.py::test_rotate_publishes_only_after_a_verified_local_rekey

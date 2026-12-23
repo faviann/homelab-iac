@@ -39,9 +39,13 @@
         value: 0
     lxc_disable_apparmor: false
     configure_nvidia_runtime: false
-    changed_categories: >-
-      {{ proxmox_lxc_host_config_result.components | dict2items
-         | selectattr('value.changed') | map(attribute='key') | sort }}
+    conf_4201: "{{ lookup('file', temp_root ~ '/4201.conf', rstrip=false) }}"
+    conf_4202: "{{ lookup('file', temp_root ~ '/4202.conf', rstrip=false) }}"
+    conf_4203: "{{ lookup('file', temp_root ~ '/4203.conf', rstrip=false) }}"
+    conf_4204: "{{ lookup('file', temp_root ~ '/4204.conf', rstrip=false) }}"
+    conf_4205: "{{ lookup('file', temp_root ~ '/4205.conf', rstrip=false) }}"
+    conf_4207: "{{ lookup('file', temp_root ~ '/4207.conf', rstrip=false) }}"
+    changed_categories: "{{ proxmox_lxc_host_config_result.changed_categories | sort }}"
   tasks:
     # The guest hangs after its restart, so this run ends at the readiness
     # deadline. The three bounds differ, so a swapped pair fails.
@@ -65,11 +69,12 @@
       ansible.builtin.assert:
         that:
           - written | sort == desired | sort
+          - conf_4201.split('\n[', 1)[1] == conf_4202.split('\n[', 1)[1]
           # Same content as 4202 below, so its quiet run also proves that a
           # plain rerun is quiet.
           - >-
-            written | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | sort
-            == reordered | map('regex_findall', '[^ ,=]+') | map('sort') | map('join', ' ') | sort
+            written | map('regex_findall', '[^ ,=:]+') | map('sort') | map('join', ' ') | sort
+            == reordered | reject('match', '#') | map('regex_findall', '[^ ,=:]+') | map('sort') | map('join', ' ') | sort
           - >-
             changed_categories == ['bind_mounts', 'features', 'host_directories', 'idmap',
                                    'nvidia', 'rootfs', 'sysctls', 'wireguard']
@@ -82,13 +87,16 @@
           - not proxmox_lxc_host_config_result.restart_applied
           - proxmox_lxc_host_config_result.restart_required
       vars:
-        written: "{{ lookup('file', temp_root ~ '/4201.conf').splitlines() }}"
-        reordered: "{{ lookup('file', temp_root ~ '/4202.conf').splitlines() }}"
+        written: "{{ conf_4201.split('\n[', 1)[0].splitlines() }}"
+        reordered: "{{ conf_4202.split('\n[', 1)[0].splitlines() }}"
         desired:
           - "arch: amd64"
           - "hostname: contract-host"
           - "memory: 2048"
           - "unprivileged: 1"
+          - "lxc.cgroup2.devices.allow: c 10:200 rwm"
+          - "lxc.mount.entry: /dev/fuse dev/fuse none bind,optional,create=file"
+          - "lxc.environment: TZ=UTC"
           - "rootfs: local-lvm:contract-disk,size=16G"
           - "lxc.idmap: u 0 100000 65536"
           - "lxc.idmap: g 0 100000 65536"
@@ -107,14 +115,15 @@
         name: infrastructure/proxmox_lxc_host_config
       vars:
         proxmox_lxc_contract:
-          host_config: "{{ host_config | combine({'vmid': 4202}) }}"
+          host_config: >-
+            {{ host_config | combine({'vmid': 4202, 'host_directories': [{'path': temp_root ~ '/srv/new'}]}) }}
 
-    - name: Assert an equivalent order is left alone and growing the root disk needs no restart
+    - name: Assert an equivalent order is left alone, and a new directory or a grown disk needs no restart
       ansible.builtin.assert:
         that:
           # 4203 is seeded with the same file and has not been reconciled yet.
-          - lookup('file', temp_root ~ '/4202.conf') == lookup('file', temp_root ~ '/4203.conf')
-          - changed_categories == ['rootfs']
+          - conf_4202 == conf_4203
+          - changed_categories == ['host_directories', 'rootfs']
           - >-
             lookup('file', temp_root ~ '/4202.pct-calls').splitlines() | reject('match', 'config|status')
             == ['resize 4202 rootfs 16G']
@@ -140,9 +149,7 @@
       ansible.builtin.assert:
         that:
           - >-
-            lookup('file', temp_root ~ '/4203.conf').splitlines() | sort
-            == ['arch: amd64', 'hostname: contract-host', 'memory: 2048',
-                'rootfs: local-lvm:contract-disk,size=16G', 'unprivileged: 1']
+            conf_4203 == (unmanaged | join('\n')) ~ '\n\n[' ~ conf_4202.split('\n[', 1)[1]
           - changed_categories == ['bind_mounts', 'features', 'idmap', 'nvidia', 'sysctls', 'wireguard']
           # The larger root disk is left alone, and the restart is published
           # only after the guest accepted its third readiness attempt.
@@ -151,3 +158,69 @@
             == ['set 4203 --delete features', 'reboot 4203'] + ['exec 4203 -- sh -c true'] * 3
           - proxmox_lxc_host_config_result.restart_applied
           - not proxmox_lxc_host_config_result.restart_required
+      vars:
+        unmanaged:
+          - !unsafe "#café {{ not_a_template }}"
+          - "memory: 2048"
+          - "lxc.environment: TZ=UTC"
+          - "rootfs: local-lvm:contract-disk,size=16G"
+          - "hostname: contract-host"
+          - "lxc.mount.entry: /dev/fuse dev/fuse none bind,optional,create=file"
+          - "arch: amd64"
+          - "unprivileged: 1"
+          - "lxc.cgroup2.devices.allow: c 10:200 rwm"
+
+    - name: Include host configuration role for the stopped container  # noqa: role-name[path]
+      ansible.builtin.include_role:
+        name: infrastructure/proxmox_lxc_host_config
+      vars:
+        proxmox_lxc_contract:
+          host_config: "{{ host_config | combine({'vmid': 4204}) }}"
+
+    # /etc/pve refuses any mode but its own.
+    - name: Read the mode of the rewritten config
+      ansible.builtin.stat:
+        path: "{{ temp_root }}/4204.conf"
+      register: rewritten
+
+    - name: Assert one changed category is rewritten alone and a stopped container stays stopped
+      ansible.builtin.assert:
+        that:
+          - changed_categories == ['bind_mounts']
+          - conf_4204 == conf_4202.split('\n[', 1)[0] | replace(equivalent, '') ~ written
+          - rewritten.stat.mode == '0640'
+          - lookup('file', temp_root ~ '/4204.pct-calls').splitlines() == ['config 4204', 'status 4204']
+          - proxmox_lxc_host_config_result.restart_required
+          - not proxmox_lxc_host_config_result.restart_applied
+      vars:
+        written: "mp0: /srv/media,mp=/media,ro=1,backup=0\n"
+        equivalent: "mp0: /srv/media,backup=0,ro=1,mp=/media\n"
+
+    - name: Remember the config that is about to be edited
+      ansible.builtin.set_fact:
+        read_4205: "{{ conf_4205 }}"
+
+    - name: Reconcile the containers the role must refuse
+      ansible.builtin.include_tasks: proxmox_lxc_host_config_assets/refused_container.yml
+      loop: [4205, 4206, 4207]
+      loop_control:
+        loop_var: refused_vmid
+
+    - name: Make the unreadable config readable again
+      ansible.builtin.file:
+        path: "{{ temp_root }}/4207.conf"
+        mode: "0600"
+
+    - name: Assert an edit survives, and a config that cannot be read is never written
+      ansible.builtin.assert:
+        that:
+          - refusals.keys() | sort == ['4205', '4206', '4207']
+          - (temp_root ~ '/4206.conf') in refusals['4206']
+          - (temp_root ~ '/4206.conf') is not exists
+          - (temp_root ~ '/4207.conf') in refusals['4207']
+          # 4205 and 4207 are seeded with the same file.
+          - conf_4207 == read_4205 | replace(edit, '')
+          - conf_4205 == read_4205 ~ edit
+          - query('fileglob', temp_root ~ '/420[567].pct-calls') == []
+      vars:
+        edit: "swap: 512\n"
