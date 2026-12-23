@@ -28,16 +28,28 @@
   delegate_to: localhost
   become: false
 
+# find skips what it cannot open and still succeeds. The checksum is unused: it
+# makes find open every file too.
 - name: Find everything in the per-host stacks source
   ansible.builtin.find:
     paths: "{{ lxc_docker_environment_internal.stacks_source }}"
     excludes: .gitkeep
     file_type: any
+    get_checksum: true
     hidden: true
     recurse: true
   register: _stack_sync_source
   delegate_to: localhost
   become: false
+  when: _stack_sync_source_dir.stat.exists
+
+# A stack missing from a partial list would look retired and be quarantined.
+- name: Fail when the per-host stacks source cannot be read in full
+  ansible.builtin.assert:
+    that: _stack_sync_source.skipped_paths | length == 0
+    fail_msg: >-
+      {{ lxc_docker_environment_internal.stacks_source }} cannot be read in full:
+      {{ _stack_sync_source.skipped_paths.values() | join('; ') }}
   when: _stack_sync_source_dir.stat.exists
 
 - name: Find deployed top-level stack directories
