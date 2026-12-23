@@ -1,8 +1,8 @@
 ---
 # Host-key pinning (ADR-0021): the guest's host keys, read through Proxmox by
-# VMID and never over the fleet network, replace its entries in the fleet
-# known_hosts that ansible.cfg checks strictly. A guest that is not running
-# gets no entry and no failure, because nothing connects to it.
+# VMID and never over the fleet network, replace the guest's own file in
+# ~/.ansible/known_hosts.d, which ansible.cfg checks strictly. A guest that is
+# not running gets no keys and no failure, because nothing connects to it.
 - name: Read the guest's host keys through Proxmox
   delegate_to: "{{ proxmox_pct_delegate_host }}"
   vars:
@@ -33,23 +33,35 @@
         - ssh_key_shared_host_keys.rc != 0
         - ssh_key_shared_guest_status.status not in ['stopped', 'absent']
 
-# Keyed by inventory name, so the block replaces whatever an earlier pin wrote,
-# under whichever name and port Ansible connects to now. Those come from
-# hostvars, because delegation rebinds ansible_host to localhost. Serialized
-# because every host writes the same file.
-- name: Pin the guest's host keys in the fleet known_hosts
-  ansible.builtin.blockinfile:
-    path: "{{ lookup('env', 'HOME') }}/.ansible/known_hosts"
-    create: true
+- name: Create the guest host-key directory
+  ansible.builtin.file:
+    path: "{{ lookup('env', 'HOME') }}/.ansible/known_hosts.d"
+    state: directory
+    mode: "0700"
+  check_mode: false
+  delegate_to: localhost
+
+# One file per guest, so runs that overlap never write a file they share. It is
+# named as ssh expands %h-%p in ansible.cfg: the name, lower-cased, and port
+# Ansible connects to now. Those come from hostvars, because delegation rebinds
+# ansible_host to localhost.
+- name: Pin the guest's host keys in its own file
+  vars:
+    ssh_key_shared_guest: "{{ hostvars[inventory_hostname] }}"
+    ssh_key_shared_name: >-
+      {{ ssh_key_shared_guest.ansible_ssh_host
+         | default(ssh_key_shared_guest.ansible_host | default(inventory_hostname)) | lower }}
+    ssh_key_shared_port: "{{ ssh_key_shared_guest.ansible_port | default(22) | int }}"
+    ssh_key_shared_entry: >-
+      {{ ssh_key_shared_name if ssh_key_shared_port == 22
+         else '[' ~ ssh_key_shared_name ~ ']:' ~ ssh_key_shared_port }}
+  ansible.builtin.copy:
+    dest: "{{ lookup('env', 'HOME') }}/.ansible/known_hosts.d/{{ ssh_key_shared_name }}-{{ ssh_key_shared_port }}"
     mode: "0600"
-    marker: "# {mark} {{ inventory_hostname }}"
-    block: |-
-      {% set guest = hostvars[inventory_hostname] %}
-      {% set name = guest.ansible_ssh_host | default(guest.ansible_host | default(inventory_hostname)) %}
-      {% set port = guest.ansible_port | default(22) | int %}
+    content: |
+      # {{ inventory_hostname }}
       {% for key in ssh_key_shared_host_keys.stdout_lines | default([]) if key | trim %}
-      {{ name if port == 22 else '[' ~ name ~ ']:' ~ port }} {{ key.split()[:2] | join(' ') }}
+      {{ ssh_key_shared_entry }} {{ key.split()[:2] | join(' ') }}
       {% endfor %}
-  throttle: 1
   check_mode: false
   delegate_to: localhost
