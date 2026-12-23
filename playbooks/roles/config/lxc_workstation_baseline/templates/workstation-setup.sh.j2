@@ -14,6 +14,7 @@ UPDATE_AGENT_TOOLS_BIN="{{ workstation_update_agent_tools_bin_path }}"
 WORKSTATION_UPDATE_SOURCE="{{ workstation_update_source_path }}"
 WORKSTATION_UPDATE_BIN="{{ workstation_update_bin_path }}"
 WORKSTATION_UPDATE_REQUIRES_BITWARDEN="{{ workstation_update_requires_bitwarden | bool | lower }}"
+AGENT_TOOLS=(codex claude pi opencode)
 MARKER_FINGERPRINT="{{ workstation_setup_version }}|{{ workstation_dotfiles_repo_url }}|{{ workstation_github_cli_token_item }}|{{ workstation_home_manager_flake_ref }}|{{ bitwarden_cli_bin_path }}"
 
 export HOME="$WORKSTATION_HOME"
@@ -248,9 +249,11 @@ activate_built_home_manager_generation() {
 }
 
 ensure_agent_tools() {
-  if [ -x "$WORKSTATION_HOME/.local/bin/codex" ] \
-    && [ -x "$WORKSTATION_HOME/.local/bin/claude" ] \
-    && [ -x "$WORKSTATION_HOME/.local/bin/pi" ]; then
+  local tool missing=false
+  for tool in "${AGENT_TOOLS[@]}"; do
+    test -x "$WORKSTATION_HOME/.local/bin/$tool" || missing=true
+  done
+  if ! "$missing"; then
     return
   fi
 
@@ -277,7 +280,7 @@ authenticate_gh() {
 
 validate_local_tool_readiness() {
   local tool index failed_tool=""
-  local -a managed_tools=(codex claude pi opencode) probe_pids=()
+  local -a probe_pids=()
 
   nix --version >/dev/null || fail "nix missing or not working"
   home-manager --version >/dev/null || fail "home-manager missing or not working"
@@ -289,20 +292,20 @@ validate_local_tool_readiness() {
   rg --version >/dev/null || fail "rg missing or not working"
   fd --version >/dev/null || fail "fd missing or not working"
   fzf --version >/dev/null || fail "fzf missing or not working"
-  for tool in "${managed_tools[@]}"; do
+  for tool in "${AGENT_TOOLS[@]}"; do
     test "$(command -v "$tool")" = "$WORKSTATION_HOME/.local/bin/$tool" \
       || fail "$tool must resolve from $WORKSTATION_HOME/.local/bin"
   done
   required_managed_commands_ready || fail "$required_managed_command_error"
 
   # These independent startup checks dominate readiness time; run them together.
-  for tool in "${managed_tools[@]}"; do
+  for tool in "${AGENT_TOOLS[@]}"; do
     "$tool" --version >/dev/null &
     probe_pids+=("$!")
   done
   for index in "${!probe_pids[@]}"; do
     if ! wait "${probe_pids[$index]}"; then
-      failed_tool="${failed_tool:-${managed_tools[$index]}}"
+      failed_tool="${failed_tool:-${AGENT_TOOLS[$index]}}"
     fi
   done
   test -z "$failed_tool" || fail "$failed_tool missing or not working"
