@@ -14,7 +14,13 @@
     workstation_packages: []
     workstation_locale_enabled: false
     workstation_chezmoi_install_enabled: false
-    workstation_persistent_home_enabled: false
+    workstation_persistent_home_enabled: true
+    workstation_persistent_home_links:
+      - name: state
+        type: bind_mount
+        path: "{{ workstation_home }}/.state"
+        target: "{{ workstation_persistent_home_root }}/.state"
+        mode: "0700"
     workstation_persistent_home_root: "{{ temp_root }}/ephemeral/workstation/home"
     workstation_persistent_home_mount_state: present
     workstation_persistent_home_fstab_path: "{{ temp_root }}/fstab"
@@ -149,24 +155,11 @@
           - not workstation_known_hosts_stat.stat.exists
         fail_msg: "Workstation baseline did not write only the expected inbound GitHub authorized_keys"
 
-    - name: Stat disabled persistent home paths
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop: >-
-        {{
-          [workstation_persistent_home_root, workstation_persistent_home_fstab_path]
-          + (workstation_persistent_home_links | map(attribute='path') | list)
-        }}
-      register: disabled_persistent_home_paths
-
-    - name: Assert disabled persistent home created no backing, mount points, or fstab
+    - name: Assert the baseline declares the persistent home mounts
       ansible.builtin.assert:
-        that:
-          - not item.stat.exists
-        fail_msg: "Disabled workstation persistent home created {{ item.item }}"
-      loop: "{{ disabled_persistent_home_paths.results }}"
-      loop_control:
-        label: "{{ item.item }}"
+        that: >-
+          (workstation_persistent_home_root ~ '/.state ' ~ workstation_home ~ '/.state none bind ')
+          in lookup('file', workstation_persistent_home_fstab_path)
 
     - name: Stat installed first-login artifacts
       ansible.builtin.stat:

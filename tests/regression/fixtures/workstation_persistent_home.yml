@@ -1,0 +1,36 @@
+---
+- name: Apply the workstation persistent home mounts
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    workstation_username: "{{ lookup('pipe', 'id -un') }}"
+    workstation_uid: "{{ lookup('pipe', 'id -u') | int }}"
+    workstation_gid: "{{ lookup('pipe', 'id -g') | int }}"
+    workstation_home: "{{ temp_root }}/home"
+    workstation_persistent_home_enabled: true
+    workstation_persistent_home_root: "{{ temp_root }}/ephemeral/home"
+    workstation_persistent_home_mount_state: "{{ mount_state }}"
+    workstation_persistent_home_fstab_path: "{{ temp_root }}/fstab"
+    workstation_persistent_home_links:
+      - name: state
+        type: bind_mount
+        path: "{{ workstation_home }}/.local/state/app"
+        target: "{{ workstation_persistent_home_root }}/.local/state/app"
+        mode: "0700"
+      - name: repos
+        type: bind_mount
+        path: "{{ workstation_home }}/repos"
+        target: "{{ workstation_persistent_home_root }}/repos"
+        mode: "0755"
+      - name: config
+        type: bind_file
+        path: "{{ workstation_home }}/.config.json"
+        target: "{{ workstation_persistent_home_root }}/.config.json"
+        mode: "0600"
+        content: "{}\n"
+  tasks:
+    - name: Include focused workstation persistent home tasks
+      ansible.builtin.include_role:
+        name: config/lxc_workstation_baseline
+        tasks_from: persistent_home

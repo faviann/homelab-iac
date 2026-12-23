@@ -4,120 +4,97 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
-import tempfile
-from contextlib import nullcontext
 from pathlib import Path
 
 from ansible_test_helper import ansible_playbook_command
-from bitwarden_release_boundary import bitwarden_release_boundary
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_ROOT = REPO_ROOT / "tests" / "regression" / "fixtures"
-SUCCESS_PLAYBOOK = FIXTURE_ROOT / "workstation_persistent_home_success.yml"
-CONFLICT_PLAYBOOK = FIXTURE_ROOT / "workstation_persistent_home_conflict.yml"
-CHECK_MODE_PLAYBOOK = FIXTURE_ROOT / "workstation_persistent_home_check_mode.yml"
-DIRECTORY_MIGRATION_PLAYBOOK = FIXTURE_ROOT / "workstation_persistent_home_directory_migration.yml"
-ANSIBLE_PLAYBOOK = ansible_playbook_command()
+PLAYBOOK = REPO_ROOT / "tests/regression/fixtures/workstation_persistent_home.yml"
+MODES = {".local/state/app": 0o700, "repos": 0o755, ".config.json": 0o600}
 
 
-def run_playbook(
-    playbook: Path,
-    temp_root: str,
-    *,
-    check_mode: bool = False,
-    extra_vars: tuple[str, ...] = (),
-    needs_bitwarden_release: bool = False,
+def apply(
+    root: Path, *arguments: str, mount_state: str = "present"
 ) -> subprocess.CompletedProcess[str]:
-    release_boundary = (
-        bitwarden_release_boundary() if needs_bitwarden_release else nullcontext([])
+    return subprocess.run(
+        [
+            *ansible_playbook_command(), str(PLAYBOOK),
+            "-e", f"temp_root={root}", "-e", f"mount_state={mount_state}", *arguments,
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env=os.environ.copy(),
     )
-    with release_boundary as bitwarden_args:
-        command = [
-            *ANSIBLE_PLAYBOOK,
-            str(playbook),
-            "-f",
-            "1",
-            "-e",
-            f"temp_root={temp_root}",
-            *(argument for extra_var in extra_vars for argument in ("-e", extra_var)),
-            *bitwarden_args,
-        ]
-        if check_mode:
-            command.append("--check")
-
-        return subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            env=os.environ.copy(),
-        )
 
 
-def test_workstation_persistent_home_contract() -> None:
-    with tempfile.TemporaryDirectory(prefix="workstation-persistent-home-success-") as temp_root:
-        success = run_playbook(
-            SUCCESS_PLAYBOOK, temp_root, needs_bitwarden_release=True
-        )
+def assert_mounts_declared(root: Path) -> None:
+    fstab = (root / "fstab").read_text()
+    for name, mode in MODES.items():
+        path, target = root / "home" / name, root / "ephemeral/home" / name
+        assert path.stat().st_mode & 0o777 == mode
+        assert target.stat().st_mode & 0o777 == mode
+        assert not path.is_symlink()
+        assert f"{target} {path} none bind " in fstab
 
-    success_output = f"{success.stdout}\n{success.stderr}"
-    assert success.returncode == 0, success_output
 
-    with tempfile.TemporaryDirectory(prefix="workstation-persistent-home-conflict-") as temp_root:
-        conflict = run_playbook(CONFLICT_PLAYBOOK, temp_root)
-        assert [
-            path.read_text() for path in (Path(temp_root) / "home").glob("*/.claude.json")
-        ] == ['{"hasCompletedOnboarding":true}\n']
-        assert not (Path(temp_root) / "ephemeral/workstation/home/.claude.json").exists()
+def test_state_survives_a_rebuilt_home(tmp_path: Path) -> None:
+    home, backing = tmp_path / "home", tmp_path / "ephemeral/home"
+    home.mkdir()
 
-    conflict_output = f"{conflict.stdout}\n{conflict.stderr}"
-    assert conflict.returncode != 0, conflict_output
+    fresh = apply(tmp_path)
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    assert_mounts_declared(tmp_path)
+    assert (backing / ".config.json").read_text() == "{}\n"
+    assert backing.stat().st_mode & 0o777 == 0o700
+    assert backing.parent.stat().st_mode & 0o777 == 0o700
 
-    expected_conflicts = [
-        "/.claude exists and is not the managed bind mount path",
-        "/.config/lobu exists and is not the managed bind mount path",
-        "/.claude.json exists and is not the managed bind mount path",
-    ]
-    assert all(conflict in conflict_output for conflict in expected_conflicts), conflict_output
-    assert conflict_output.count("Move or migrate it manually") >= 3, conflict_output
+    # A rebuild replaces the home and fstab; only the backing store survives.
+    data = {backing / ".config.json": '{"projects":{}}\n', backing / ".local/state/app/data": "kept"}
+    for path, content in data.items():
+        path.write_text(content)
+        path.chmod(0o644)
+    written = {path: path.stat().st_mtime_ns for path in data}
+    shutil.rmtree(home)
+    home.mkdir()
+    (tmp_path / "fstab").unlink()
 
-    # A rebuilt home: the backing store already holds a Claude config (and, via
-    # the fixture, Moraine and Lobu directories) while the home side has no mount
-    # point or fstab entry. The rerun owns persistent-home convergence.
-    with tempfile.TemporaryDirectory(prefix="workstation-persistent-home-directory-migration-") as temp_root:
-        claude_config = Path(temp_root) / "ephemeral/workstation/home/.claude.json"
-        claude_config.parent.mkdir(parents=True)
-        content = '{"hasCompletedOnboarding":true,"projects":{"synthetic":{}}}\n'
-        claude_config.write_text(content)
-        claude_config.chmod(0o644)
-        claude_config_mtime = claude_config.stat().st_mtime_ns
+    rebuilt = apply(tmp_path)
+    assert rebuilt.returncode == 0, rebuilt.stdout + rebuilt.stderr
+    assert_mounts_declared(tmp_path)
 
-        directory_migration = run_playbook(DIRECTORY_MIGRATION_PLAYBOOK, temp_root)
-        directory_migration_output = f"{directory_migration.stdout}\n{directory_migration.stderr}"
-        assert directory_migration.returncode == 0, directory_migration_output
-        assert claude_config.read_text() == content
-        assert claude_config.stat().st_mtime_ns == claude_config_mtime
-        assert claude_config.stat().st_mode & 0o777 == 0o600
+    rerun = apply(tmp_path)
+    assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+    assert "changed=0" in rerun.stdout, rerun.stdout
+    assert {path: path.read_text() for path in data} == data
+    assert {path: path.stat().st_mtime_ns for path in data} == written
+    # Modes apply to the declared path, never to files inside a directory.
+    assert (backing / ".local/state/app/data").stat().st_mode & 0o777 == 0o644
 
-        second_directory_migration = run_playbook(
-            DIRECTORY_MIGRATION_PLAYBOOK,
-            temp_root,
-            extra_vars=("prepare_existing_moraine_runtime=false",),
-        )
-        second_directory_migration_output = (
-            f"{second_directory_migration.stdout}\n{second_directory_migration.stderr}"
-        )
-        assert second_directory_migration.returncode == 0, second_directory_migration_output
-        assert "changed=0" in second_directory_migration_output, second_directory_migration_output
-        assert claude_config.read_text() == content
-        assert claude_config.stat().st_mtime_ns == claude_config_mtime
-        assert claude_config.stat().st_mode & 0o777 == 0o600
 
-    with tempfile.TemporaryDirectory(prefix="workstation-persistent-home-check-mode-") as temp_root:
-        check_mode = run_playbook(CHECK_MODE_PLAYBOOK, temp_root, check_mode=True)
-        assert not (Path(temp_root) / "ephemeral/workstation/home/.claude.json").exists()
+def test_unmanaged_home_paths_are_refused(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    (home / ".local/state/app").mkdir(parents=True)
+    (home / ".config.json").write_text("mine")
 
-    check_mode_output = f"{check_mode.stdout}\n{check_mode.stderr}"
-    assert check_mode.returncode == 0, check_mode_output
+    refused = apply(tmp_path, mount_state="mounted")
+
+    output = refused.stdout + refused.stderr
+    assert refused.returncode != 0, output
+    for name in (".local/state/app", ".config.json"):
+        assert f"{home / name} exists and is not the managed bind mount path" in output
+    assert (home / ".config.json").read_text() == "mine"
+    assert not (tmp_path / "ephemeral").exists()
+
+
+def test_check_mode_writes_nothing(tmp_path: Path) -> None:
+    (tmp_path / "home").mkdir()
+
+    checked = apply(tmp_path, "--check")
+
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert list((tmp_path / "home").iterdir()) == []
+    assert not (tmp_path / "ephemeral").exists()

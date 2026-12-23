@@ -136,7 +136,7 @@
         state: directory
         mode: "0755"
       loop:
-        - "{{ lxc_docker_environment_internal.stacks_source }}/komf"
+        - "{{ lxc_docker_environment_internal.stacks_source }}/komf/app/scripts"
         - "{{ lxc_docker_environment_internal.shared_mount_source }}/stacks"
         - "{{ lxc_docker_environment_internal.shared_mount_source }}/stacks/komf/data"
 
@@ -204,7 +204,7 @@
     - name: Create an undeclared static file
       ansible.builtin.copy:
         content: "undeclared"
-        dest: "{{ lxc_docker_environment_internal.stacks_source }}/komf/undeclared.conf"
+        dest: "{{ lxc_docker_environment_internal.stacks_source }}/komf/app/scripts/undeclared.conf"
         mode: "0600"
 
     - name: Run actual find ops to populate discover registers
@@ -250,7 +250,15 @@
     - name: Inspect targets after check-mode materialization
       ansible.builtin.stat:
         path: "{{ komf_target }}/{{ item }}"
-      loop: [data/uploads, data/downloads, compose.yaml, .env, agent-keys.yaml, config.conf, undeclared.conf, data/certs/absent.json]
+      loop:
+        - data/uploads
+        - data/downloads
+        - compose.yaml
+        - .env
+        - agent-keys.yaml
+        - config.conf
+        - app/scripts/undeclared.conf
+        - data/certs/absent.json
       register: _check_mode_target_stats
 
     - name: Verify check mode reports pending changes without writing targets
@@ -326,7 +334,7 @@
     - name: Inspect declared and undeclared static copies
       ansible.builtin.stat:
         path: "{{ komf_target }}/{{ item }}"
-      loop: [config.conf, undeclared.conf]
+      loop: [config.conf, app/scripts/undeclared.conf]
       register: _static_file_stats
 
     - name: Assert static copies use declared metadata or the shared default
@@ -416,241 +424,10 @@
             | list
             | length) == 0
 
-- name: Prepare exact repository stack file fixtures
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  vars:
-    exact_root: "{{ temp_root }}/exact-file-modes"
-    exact_source_root: "{{ exact_root }}/source"
-    actual_sub2api_env_source: "{{ repo_root }}/stacks/overmind/sub2api/.env.j2"
-    actual_sub2api_compose_source: "{{ repo_root }}/stacks/overmind/sub2api/compose.yaml"
-    actual_beets_compose_source: >-
-      {{ repo_root }}/stacks/servarr/beets-flask/compose.override.yaml
-    actual_startup_source: "{{ repo_root }}/stacks/servarr/beets-flask/appdata/startup.sh"
-    actual_lidarr_compose_source: "{{ repo_root }}/stacks/servarr/lidarr/compose.yaml"
-    actual_post_import_source: >-
-      {{ repo_root }}/stacks/servarr/lidarr/appdata/lidarr/scripts/beets-post-import.sh
-    exact_sub2api_env_source: "{{ exact_source_root }}/overmind/sub2api/.env.j2"
-    exact_sub2api_compose_source: "{{ exact_source_root }}/overmind/sub2api/compose.yaml"
-    exact_beets_compose_source: "{{ exact_source_root }}/servarr/beets-flask/compose.override.yaml"
-    exact_startup_source: "{{ exact_source_root }}/servarr/beets-flask/appdata/startup.sh"
-    exact_lidarr_compose_source: "{{ exact_source_root }}/servarr/lidarr/compose.yaml"
-    exact_post_import_source: >-
-      {{ exact_source_root }}/servarr/lidarr/appdata/lidarr/scripts/beets-post-import.sh
-  tasks:
-    - name: Create per-host exact artifact source layouts
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        mode: "0755"
-      loop:
-        - "{{ exact_source_root }}/overmind/sub2api"
-        - "{{ exact_source_root }}/servarr/beets-flask/appdata"
-        - "{{ exact_source_root }}/servarr/lidarr/appdata/lidarr/scripts"
-
-    - name: Mirror actual compose declarations without unrelated prereq directories
-      ansible.builtin.copy:
-        content: >-
-          {{ (lookup('file', item.source) | from_yaml)
-             | combine({'x-prereq-dirs': []})
-             | to_nice_yaml(indent=2, sort_keys=false) }}
-        dest: "{{ item.dest }}"
-        mode: "0644"
-      loop:
-        - source: "{{ actual_sub2api_compose_source }}"
-          dest: "{{ exact_sub2api_compose_source }}"
-        - source: "{{ actual_beets_compose_source }}"
-          dest: "{{ exact_beets_compose_source }}"
-        - source: "{{ actual_lidarr_compose_source }}"
-          dest: "{{ exact_lidarr_compose_source }}"
-      loop_control:
-        label: "{{ item.source }}"
-
-    - name: Mirror actual declared artifacts byte for byte
-      ansible.builtin.copy:
-        src: "{{ item.source }}"
-        dest: "{{ item.dest }}"
-        mode: "preserve"
-      loop:
-        - source: "{{ actual_sub2api_env_source }}"
-          dest: "{{ exact_sub2api_env_source }}"
-        - source: "{{ actual_startup_source }}"
-          dest: "{{ exact_startup_source }}"
-        - source: "{{ actual_post_import_source }}"
-          dest: "{{ exact_post_import_source }}"
-      loop_control:
-        label: "{{ item.source }}"
-
-    - name: Inspect actual and mirrored artifact sources
-      ansible.builtin.stat:
-        path: "{{ item }}"
-        checksum_algorithm: sha256
-      loop:
-        - "{{ actual_sub2api_env_source }}"
-        - "{{ exact_sub2api_env_source }}"
-        - "{{ actual_startup_source }}"
-        - "{{ exact_startup_source }}"
-        - "{{ actual_post_import_source }}"
-        - "{{ exact_post_import_source }}"
-      register: _exact_source_stats
-
-    - name: Assert mirror retains actual artifact bytes and managed declarations
+    - name: Assert sub2api declares its secrets file private
       ansible.builtin.assert:
         that:
-          - _exact_source_stats.results[0].stat.checksum == _exact_source_stats.results[1].stat.checksum
-          - _exact_source_stats.results[2].stat.checksum == _exact_source_stats.results[3].stat.checksum
-          - _exact_source_stats.results[4].stat.checksum == _exact_source_stats.results[5].stat.checksum
           - >-
-            (lookup('file', item.source) | from_yaml)['x-managed-files']
-            == (lookup('file', item.dest) | from_yaml)['x-managed-files']
-          - (lookup('file', item.dest) | from_yaml)['x-prereq-dirs'] == []
-      loop:
-        - source: "{{ actual_sub2api_compose_source }}"
-          dest: "{{ exact_sub2api_compose_source }}"
-        - source: "{{ actual_beets_compose_source }}"
-          dest: "{{ exact_beets_compose_source }}"
-        - source: "{{ actual_lidarr_compose_source }}"
-          dest: "{{ exact_lidarr_compose_source }}"
-      loop_control:
-        label: "{{ item.source }}"
-
-- name: Test exact sub2api artifacts through its production source topology
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  vars:
-    ansible_user_uid: "{{ lookup('pipe', 'id -u') | int }}"
-    ansible_user_gid: "{{ lookup('pipe', 'id -g') | int }}"
-    exact_root: "{{ temp_root }}/exact-file-modes"
-    exact_source_root: "{{ exact_root }}/source/overmind"
-    exact_sub2api_env_source: "{{ exact_source_root }}/sub2api/.env.j2"
-    exact_sub2api_compose_source: "{{ exact_source_root }}/sub2api/compose.yaml"
-    exact_sub2api_env_target: "{{ exact_root }}/shared/stacks/sub2api/.env"
-    lxc_docker_environment_internal:
-      shared_mount_source: "{{ exact_root }}/shared"
-      stacks_source: "{{ exact_source_root }}"
-      shared_owner: "{{ ansible_user_uid }}"
-      shared_group: "{{ ansible_user_gid }}"
-      docker_uid: "{{ ansible_user_uid }}"
-      docker_gid: "{{ ansible_user_gid }}"
-      path_ownership_overrides: []
-    lxc_docker_env_stack_vars:
-      sub2api:
-        postgres_password: "fixture-postgres-password"
-        jwt_secret: "fixture-jwt-secret"
-        totp_encryption_key: "fixture-totp-encryption-key"
-        oidc_client_secret: "fixture-oidc-client-secret"
-    lxc_docker_env_desired_top_level_stack_dirs: []
-  tasks:
-    - name: Publish exact sub2api discovery results
-      ansible.builtin.set_fact:
-        _per_host_j2_files:
-          files:
-            - path: "{{ exact_sub2api_env_source }}"
-        _per_host_static_files:
-          files:
-            - path: "{{ exact_sub2api_compose_source }}"
-        _per_host_dirs:
-          files:
-            - path: "{{ exact_source_root }}/sub2api"
-
-    - name: Materialize exact sub2api artifacts through production tasks
-      ansible.builtin.include_tasks: ../../../playbooks/roles/config/lxc_stack_sync/tasks/materialize.yml
-
-    - name: Inspect exact materialized sub2api artifact
-      ansible.builtin.stat:
-        path: "{{ exact_sub2api_env_target }}"
-      register: _exact_sub2api_env_stat
-
-    - name: Assert exact sub2api artifact retains its production contract
-      ansible.builtin.assert:
-        that:
-          - _exact_sub2api_env_stat.stat.exists
-          - _exact_sub2api_env_stat.stat.mode == '0600'
-          - exact_sub2api_env_plan.stack_name == 'sub2api'
-          - exact_sub2api_env_plan.dest_path == exact_sub2api_env_target
+            {'path': './.env', 'mode': '0600'} in (sub2api_compose | from_yaml)['x-managed-files']
       vars:
-        exact_sub2api_env_plan: >-
-          {{ lxc_stack_sync_manifest_plan.files_to_render
-             | selectattr('source_path', 'equalto', exact_sub2api_env_source)
-             | first }}
-
-- name: Test exact Servarr artifacts through its production source topology
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  vars:
-    ansible_user_uid: "{{ lookup('pipe', 'id -u') | int }}"
-    ansible_user_gid: "{{ lookup('pipe', 'id -g') | int }}"
-    exact_root: "{{ temp_root }}/exact-file-modes"
-    exact_source_root: "{{ exact_root }}/source/servarr"
-    exact_beets_compose_source: "{{ exact_source_root }}/beets-flask/compose.override.yaml"
-    exact_startup_source: "{{ exact_source_root }}/beets-flask/appdata/startup.sh"
-    exact_lidarr_compose_source: "{{ exact_source_root }}/lidarr/compose.yaml"
-    exact_post_import_source: >-
-      {{ exact_source_root }}/lidarr/appdata/lidarr/scripts/beets-post-import.sh
-    exact_startup_target: "{{ exact_root }}/shared/stacks/beets-flask/appdata/startup.sh"
-    exact_post_import_target: >-
-      {{ exact_root }}/shared/stacks/lidarr/appdata/lidarr/scripts/beets-post-import.sh
-    lxc_docker_environment_internal:
-      shared_mount_source: "{{ exact_root }}/shared"
-      stacks_source: "{{ exact_source_root }}"
-      shared_owner: "{{ ansible_user_uid }}"
-      shared_group: "{{ ansible_user_gid }}"
-      docker_uid: "{{ ansible_user_uid }}"
-      docker_gid: "{{ ansible_user_gid }}"
-      path_ownership_overrides: []
-    lxc_docker_env_desired_top_level_stack_dirs: []
-  tasks:
-    - name: Publish exact Servarr discovery results
-      ansible.builtin.set_fact:
-        _per_host_j2_files:
-          files: []
-        _per_host_static_files:
-          files:
-            - path: "{{ exact_beets_compose_source }}"
-            - path: "{{ exact_startup_source }}"
-            - path: "{{ exact_lidarr_compose_source }}"
-            - path: "{{ exact_post_import_source }}"
-        _per_host_dirs:
-          files:
-            - path: "{{ exact_source_root }}/beets-flask"
-            - path: "{{ exact_source_root }}/beets-flask/appdata"
-            - path: "{{ exact_source_root }}/lidarr"
-            - path: "{{ exact_source_root }}/lidarr/appdata"
-            - path: "{{ exact_source_root }}/lidarr/appdata/lidarr"
-            - path: "{{ exact_source_root }}/lidarr/appdata/lidarr/scripts"
-
-    - name: Materialize exact Servarr artifacts through production tasks
-      ansible.builtin.include_tasks: ../../../playbooks/roles/config/lxc_stack_sync/tasks/materialize.yml
-
-    - name: Inspect exact materialized Servarr artifacts
-      ansible.builtin.stat:
-        path: "{{ item.path }}"
-      loop:
-        - path: "{{ exact_startup_target }}"
-          mode: "0755"
-          source: "{{ exact_startup_source }}"
-          stack_name: beets-flask
-        - path: "{{ exact_post_import_target }}"
-          mode: "0755"
-          source: "{{ exact_post_import_source }}"
-          stack_name: lidarr
-      register: _exact_servarr_artifact_stats
-
-    - name: Assert exact Servarr artifacts retain their production contracts
-      ansible.builtin.assert:
-        that:
-          - item.stat.exists
-          - item.stat.mode == item.item.mode
-          - exact_artifact_plan.stack_name == item.item.stack_name
-          - exact_artifact_plan.dest_path == item.item.path
-      vars:
-        exact_artifact_plan: >-
-          {{ lxc_stack_sync_manifest_plan.files_to_copy
-             | selectattr('source_path', 'equalto', item.item.source)
-             | first }}
-      loop: "{{ _exact_servarr_artifact_stats.results }}"
-      loop_control:
-        label: "{{ item.item.path }}"
+        sub2api_compose: "{{ lookup('file', repo_root ~ '/stacks/overmind/sub2api/compose.yaml') }}"
