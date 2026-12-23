@@ -4,7 +4,6 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$PROJECT_ROOT/scripts/lib/live-execution.sh"
 
 usage() {
     cat <<'EOF'
@@ -85,7 +84,8 @@ else
 fi
 arguments+=("-e" "prerequisite_target_pattern=$prerequisite_target_pattern")
 
-run_live_playbook \
+cd "$PROJECT_ROOT"
+exec python3 -m scripts.live_execution recover.sh \
     "$lock_class" \
     "$playbook" \
     "${arguments[@]}"

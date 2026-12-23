@@ -4,7 +4,7 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$PROJECT_ROOT/scripts/lib/live-execution.sh"
+source "$PROJECT_ROOT/scripts/lib/uv-prerequisite.sh"
 
 usage() {
     cat <<'EOF'
@@ -89,7 +89,9 @@ case "$operation" in
             fi
             exit 1
         fi
-        use_live_vault_password
+        if [[ -z "${ANSIBLE_VAULT_PASSWORD_FILE:-}" && -f "$HOME/.ansible/vault-pass" ]]; then
+            export ANSIBLE_VAULT_PASSWORD_FILE="$HOME/.ansible/vault-pass"
+        fi
         if ! masked_inventory_file="$(mktemp)"; then
             exit 1
         fi
@@ -155,4 +157,5 @@ if $takes_urls; then
 fi
 arguments+=("-e" "prerequisite_target_pattern=$prerequisite_target_pattern")
 
-run_live_playbook shared "$playbook" "${arguments[@]}"
+cd "$PROJECT_ROOT"
+exec python3 -m scripts.live_execution inspect.sh shared "$playbook" "${arguments[@]}"

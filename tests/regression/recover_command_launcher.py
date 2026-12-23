@@ -169,22 +169,15 @@ def assert_ssh_keys_fails_immediately_with_holder_identity() -> None:
         temp_root = Path(temp_dir)
         env = controlled_environment(temp_root)
         lock_path = Path(env["HOME"]) / ".ansible/homelab-iac-lifecycle.lock"
-        holder_dir = Path(f"{lock_path}.holders")
-        holder_dir.mkdir(parents=True)
+        lock_path.parent.mkdir(parents=True)
         with lock_path.open("a", encoding="utf-8") as shared_holder:
             fcntl.flock(shared_holder, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            (holder_dir / f"{os.getpid()}.holder").write_text(
-                f"pid={os.getpid()} parent_pid={os.getpid()} "
-                "worktree=/controlled/recovery-holder\n",
-                encoding="utf-8",
-            )
             result = run_recover("ssh-keys", env=env)
 
         output = f"{result.stdout}\n{result.stderr}"
         if (
             result.returncode != 75
-            or f"pid={os.getpid()}" not in output
-            or "worktree=/controlled/recovery-holder" not in output
+            or f"pid={os.getpid()} worktree={os.getcwd()}" not in output
             or (temp_root / "capture.json").exists()
             or asked_proxmox(env)
         ):

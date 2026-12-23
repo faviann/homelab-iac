@@ -93,12 +93,15 @@ node.
 - The stack-rename recipe keeps its machine-local `flock`, so a run from
   another control node can start during a rename.
 - A signal to the wrapper alone, such as `kill -9 <pid>`, does not release the
-  lock while `ansible-playbook` runs. Ctrl-C reaches the SSH session too.
-  The lock ends when `ansible-playbook` exits. A run does not notice a lock
-  that drops mid-run.
+  lock while `ansible-playbook` runs. Neither does Ctrl-C or `systemctl stop`,
+  because the SSH session ignores both. The lock ends when `ansible-playbook`
+  has exited, its cleanup included. A run does not notice a lock that drops
+  mid-run.
 
 ## Accepted costs
 
+- A playbook that hangs while it stops keeps the lock, so runs on every control
+  node wait for it. A second Ctrl-C ends it.
 - A stranded lock blocks every exclusive run on every control node for up to
   about 7875 seconds, unless a person breaks it.
 - A nightly deploy that defers on the fleet lock has already moved its

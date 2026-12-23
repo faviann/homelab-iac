@@ -48,7 +48,7 @@ echo "[2/6] Install tools and clone the repository"
 pct exec 101 -- "${root_env[@]}" bash -euo pipefail -c '
   for _ in {1..30}; do getent hosts deb.debian.org >/dev/null && break; sleep 2; done
   apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y git unzip curl
+  DEBIAN_FRONTEND=noninteractive apt-get install -y git unzip curl python3
   curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
   curl -fsSLo /tmp/bw.zip "https://vault.bitwarden.com/download/?app=cli&platform=linux"
   unzip -o /tmp/bw.zip bw -d /usr/local/bin && chmod 755 /usr/local/bin/bw && rm /tmp/bw.zip
