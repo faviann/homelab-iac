@@ -14,7 +14,7 @@ from ansible_test_helper import ansible_playbook_command
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_remote_host_gets_hawser_and_traefik_kop_and_portal_gets_neither(tmp_path: Path) -> None:
+def test_each_host_kind_gets_its_own_docker_agents(tmp_path: Path) -> None:
     remote, portal = (tmp_path / host / "stacks/docker-agents" for host in ("remote", "portal"))
     # Left by a time when portal was configured like a remote host.
     portal.mkdir(parents=True)
@@ -24,6 +24,7 @@ def test_remote_host_gets_hawser_and_traefik_kop_and_portal_gets_neither(tmp_pat
     inventory = tmp_path / "inventory.yml"
     inventory.write_text(yaml.safe_dump({"lxcs": {"hosts": {
         "remote": {"traefik_kop_enabled": True},
+        "without_kop": {},
         "portal": {"portal_instance": True, "proxmox_lxc_overrides": {"hostname": "edge"}},
     }}}))
     shared = f"{tmp_path}/{{{{ inventory_hostname }}}}"
@@ -64,6 +65,10 @@ def test_remote_host_gets_hawser_and_traefik_kop_and_portal_gets_neither(tmp_pat
     override = yaml.safe_load((remote / "compose.override.yaml").read_text())
     assert list(override["services"]) == ["traefik-kop"]
     assert (tmp_path / "remote/dockhand-stacks").is_dir()
+
+    without_kop = tmp_path / "without_kop/stacks/docker-agents"
+    assert (without_kop / ".env").read_text() == "TOKEN=fleet$$token\n"
+    assert not (without_kop / "compose.override.yaml").exists()
 
     assert list(yaml.safe_load((portal / "compose.yml").read_text())["services"]) == [
         "docker-metadata-proxy",

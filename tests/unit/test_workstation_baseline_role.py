@@ -103,7 +103,7 @@ class WorkstationBaselineRoleTests(unittest.TestCase):
 
     def test_lifecycle_configures_login_keys_on_every_lxc(self) -> None:
         # The lifecycle regressions stub this role, so nothing else notices when
-        # its only include goes missing or becomes conditional.
+        # its only include goes missing.
         tasks = flatten_tasks(
             load_yaml(REPO_ROOT / "playbooks/roles/provisioning/proxmox_lxc_lifecycle/tasks/configure.yml")
         )

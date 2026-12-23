@@ -151,7 +151,7 @@ def test_filtered_deployment_preserves_managed_host_assets_without_unselected_cr
             "docker_enabled": True, "docker_agents_enabled": True,
             "portal_instance": False, "traefik_kop_enabled": False,
             "homepage_docker_proxy_port": 2375,
-            "dockhand_hawser_token": "",
+            "dockhand_hawser_token": "REPLACE_ME",
             "dockhand_hawser_stacks_dir": str(shared / "dockhand-stacks"),
             "lxc_docker_env_shared_mount_source": str(shared),
             "lxc_docker_env_root_docker_conf_path": str(shared),
