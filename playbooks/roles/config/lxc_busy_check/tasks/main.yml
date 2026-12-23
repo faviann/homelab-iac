@@ -71,7 +71,8 @@
   when: lxc_busy_check_result.host_deferred | bool
 
 # ./run.sh exits 3 when this file is non-empty after a successful run.
-# throttle keeps concurrent hosts from overwriting each other's appends.
+# lineinfile rewrites the whole file, so two hosts appending at once would lose
+# a line. The lifecycle executes one host at a time (ADR-0001).
 - name: Record deferred stacks for the run wrapper
   ansible.builtin.lineinfile:
     path: "{{ lxc_busy_check_deferral_file }}"
@@ -85,7 +86,6 @@
   loop_control:
     label: "{{ item.stack }}"
   delegate_to: localhost
-  throttle: 1
   when: lxc_busy_check_deferral_file is defined
 
 # A self-included host's deferral is the rule, not a busy answer to retry, so
@@ -99,7 +99,6 @@
     mode: "0600"
   loop: "{{ lxc_busy_check_result.host_reasons }}"
   delegate_to: localhost
-  throttle: 1
   when:
     - lxc_busy_check_deferral_file is defined
     - proxmox_skip_self | default(true) | bool

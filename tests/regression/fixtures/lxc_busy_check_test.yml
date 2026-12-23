@@ -4,12 +4,12 @@
   connection: local
   gather_facts: false
   tasks:
-    - name: Model a running Debian 12 container
+    - name: Model a running Debian 12 container and the deferral an earlier host recorded
       ansible.builtin.copy:
         dest: "{{ lifecycle_test_state_dir }}/{{ busy_check_vmid }}.{{ item.key }}"
         content: "{{ item.value }}"
         mode: "0600"
-      loop: "{{ {'state': 'running', 'events': '', 'conf': ''} | dict2items }}"
+      loop: "{{ {'state': 'running', 'events': '', 'conf': '', 'deferrals': busy_check_earlier_deferral ~ '\n'} | dict2items }}"
       delegate_to: localhost
 
     - name: Create source and deployed stack directories
@@ -110,8 +110,8 @@
         name: provisioning/proxmox_lxc_lifecycle
         tasks_from: publish_planning_result
 
-# Hosts share only the throttled deferral file, so they execute in parallel
-# here. The planning-barrier fixture covers production's serial execution.
+# Every host is its own scenario with its own deferral file, so they execute in
+# parallel here. The planning-barrier fixture covers production's serial execution.
 - name: Execute LXC lifecycle plans
   hosts: lxcs
   gather_facts: false
@@ -185,17 +185,9 @@
           {{ docker_calls | select('search', '\| (ps (?!.*oneoff).*project=|exec cid-)' ~ (item.key | regex_escape) ~ '( |$)') | list }}
       loop: "{{ busy_check_fixture_stacks | combine({'plain': {}}) | dict2items }}"
 
-    - name: Read the deferral file
-      ansible.builtin.slurp:
-        src: "{{ lxc_busy_check_deferral_file }}"
-      register: busy_check_deferral_file
-      delegate_to: localhost
-      run_once: true
-
-    - name: Assert the deferral file names every deferred stack with its reason
+    - name: Assert the deferral file keeps the earlier host's line and adds this host's
       ansible.builtin.assert:
-        that: >-
-          (busy_check_deferral_file.content | b64decode).splitlines() | sort
-          == groups.lxcs | map('extract', hostvars, 'busy_check_expected_deferrals') | flatten | sort
-        fail_msg: "{{ busy_check_deferral_file.content | b64decode }}"
-      run_once: true
+        that: deferrals | sort == (busy_check_expected_deferrals + [busy_check_earlier_deferral]) | sort
+        fail_msg: "{{ inventory_hostname }} deferrals: {{ deferrals }}"
+      vars:
+        deferrals: "{{ lookup('ansible.builtin.file', lxc_busy_check_deferral_file).splitlines() }}"

@@ -2,8 +2,10 @@
 # Each host carries protected stacks (busy_check_fixture_stacks entries with a
 # check) and one ordinary stack, plain. busy_check_fixture_files adds repo
 # files after those are written. busy_check_expected_deferrals lists the
-# deferral-file lines the host must produce. A host-level probe
-# touches <host>.probed in the state directory before it answers.
+# deferral-file lines the host must add after busy_check_earlier_deferral, the
+# line an earlier host left. Each host has a deferral file of its own because
+# hosts run in parallel here. A host-level probe touches <host>.probed in the
+# state directory before it answers.
 all:
   vars:
     proxmox_api_host: localhost
@@ -61,6 +63,8 @@ all:
         lxc_docker_env_shared_mount_source: "{{ lifecycle_test_state_dir }}/{{ inventory_hostname }}/shared"
         busy_check_fixture_files: []
         busy_check_expected_deferrals: []
+        busy_check_earlier_deferral: "earlier_host/app: busy"
+        lxc_busy_check_deferral_file: "{{ lifecycle_test_state_dir }}/{{ busy_check_vmid }}.deferrals"
       hosts:
         busy_host:
           busy_check_vmid: 7301
