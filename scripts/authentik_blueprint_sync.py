@@ -126,6 +126,7 @@ def validate_oidc_manifest(apps: list[dict[str, Any]]) -> None:
     required_fields = (
         "name", "slug", "provider_name", "launch_url",
         "client_id", "client_secret_var", "signing_certificate_var", "redirect_uris",
+        "group",
     )
     slugs: set[str] = set()
     client_ids: set[str] = set()
@@ -241,8 +242,7 @@ def generate_oidc_blueprint_content(
         app_id = f"app-{slug}"
         secret_var = app["client_secret_var"]
         cert_var = app["signing_certificate_var"]
-        group = app.get("group")
-        policy = app.get("policy", "always-allow")
+        group = app["group"]
         sub_mode = app.get("sub_mode", "user_email")
         issuer_mode = app.get("issuer_mode", "global")
 
@@ -303,60 +303,42 @@ def generate_oidc_blueprint_content(
             "    meta_description: ''",
             "",
         ]
-        if group:
-            lines += [
-                "- model: authentik_policies.policybinding",
-                "  state: absent",
-                "  identifiers:",
-                f"    target: !KeyOf {app_id}",
-                "    order: 0",
-                "",
-                "- model: authentik_policies.policybinding",
-                "  state: present",
-                "  identifiers:",
-                f"    target: !KeyOf {app_id}",
-                "    order: 1",
-                "  attrs:",
-                f"    target: !KeyOf {app_id}",
-                "    order: 1",
-                "    enabled: true",
-                "    negate: false",
-                "    failure_result: false",
-                "    timeout: 30",
-                f"    group: !Find [authentik_core.group, [name, {group}]]",
-                "",
-                "- model: authentik_policies.policybinding",
-                "  state: present",
-                "  identifiers:",
-                f"    target: !KeyOf {app_id}",
-                "    order: 2",
-                "  attrs:",
-                f"    target: !KeyOf {app_id}",
-                "    order: 2",
-                "    enabled: true",
-                "    negate: false",
-                "    failure_result: false",
-                "    timeout: 30",
-                "    group: !Find [authentik_core.group, [name, admins]]",
-                "",
-            ]
-        else:
-            lines += [
-                "- model: authentik_policies.policybinding",
-                "  state: present",
-                "  identifiers:",
-                f"    target: !KeyOf {app_id}",
-                "    order: 0",
-                "  attrs:",
-                f"    target: !KeyOf {app_id}",
-                "    order: 0",
-                "    enabled: true",
-                "    negate: false",
-                "    failure_result: false",
-                "    timeout: 30",
-                f"    policy: !Find [authentik_policies_expression.expressionpolicy, [name, {policy}]]",
-                "",
-            ]
+        lines += [
+            "- model: authentik_policies.policybinding",
+            "  state: absent",
+            "  identifiers:",
+            f"    target: !KeyOf {app_id}",
+            "    order: 0",
+            "",
+            "- model: authentik_policies.policybinding",
+            "  state: present",
+            "  identifiers:",
+            f"    target: !KeyOf {app_id}",
+            "    order: 1",
+            "  attrs:",
+            f"    target: !KeyOf {app_id}",
+            "    order: 1",
+            "    enabled: true",
+            "    negate: false",
+            "    failure_result: false",
+            "    timeout: 30",
+            f"    group: !Find [authentik_core.group, [name, {group}]]",
+            "",
+            "- model: authentik_policies.policybinding",
+            "  state: present",
+            "  identifiers:",
+            f"    target: !KeyOf {app_id}",
+            "    order: 2",
+            "  attrs:",
+            f"    target: !KeyOf {app_id}",
+            "    order: 2",
+            "    enabled: true",
+            "    negate: false",
+            "    failure_result: false",
+            "    timeout: 30",
+            "    group: !Find [authentik_core.group, [name, admins]]",
+            "",
+        ]
         # Blueprints never delete an entry dropped from the file, so an app
         # without the opt-in carries an explicit absent binding.
         if app.get("verify_agent"):
