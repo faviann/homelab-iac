@@ -105,6 +105,8 @@ def main() -> int:
             "ANSIBLE_COLLECTIONS_PATH": str(root / "empty-collections"),
             "ANSIBLE_COLLECTIONS_SCAN_SYS_PATH": "false",
         }
+        # The keys in a developer's own agent would use up the login attempts.
+        env.pop("SSH_AUTH_SOCK", None)
 
         with local_sshd(root) as port:
             login = f"{getpass.getuser()}@127.0.0.1"
@@ -118,6 +120,8 @@ def main() -> int:
                     [
                         "ssh-agent", "sh", "-c", 'ssh-add -q "$0" && exec "$@"', str(other_key),
                         *ansible_playbook_command(supplies_own_inventory=True), str(PLAYBOOK),
+                        # As ./inspect.sh plan runs it. The trust check must not be skipped.
+                        "--check",
                     ],
                     cwd=REPO_ROOT,
                     capture_output=True,

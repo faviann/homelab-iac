@@ -722,7 +722,11 @@ all:
     ):
         raise AssertionError(f"containers accepted an incomplete observation:\n{output}")
     # Only the allowed host can have listed it: the denied one was never asked.
-    if "5105" not in output or "removal-request" not in output:
+    if (
+        "5105" not in output
+        or "removal-request" not in output
+        or not re.search(r"allowed\s+:.*failed=0", output)
+    ):
         raise AssertionError(f"containers omitted the unreserved node container:\n{output}")
     for credential_value in (
         CONTROLLED_API_USER,

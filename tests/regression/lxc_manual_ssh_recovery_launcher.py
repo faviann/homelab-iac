@@ -48,6 +48,7 @@ def main() -> int:
             "  status*) echo 'status: running' ;;\n"
             "  'config 4201') echo 'hostname: recovery-host' ;;\n"
             "  'config 4202') echo 'hostname: unrelated-invalid-host' ;;\n"
+            "  'config 4203') echo 'hostname: unselected-host' ;;\n"
             "  exec*)\n"
             "    for last_argument do :; done\n"
             "    case \"$*\" in\n"
@@ -65,25 +66,25 @@ def main() -> int:
         inventory = temp_root / "inventory.yml"
         inventory.write_text(
             "all:\n"
+            "  vars:\n"
+            "    ansible_connection: local\n"
+            "    ansible_python_interpreter: '{{ ansible_playbook_python }}'\n"
+            "    proxmox_pct_delegate_host: localhost\n"
+            "    proxmox_api_host: localhost\n"
+            "    proxmox_host: 127.0.0.1\n"
+            f"    proxmox_ssh_port: {ssh_port}\n"
+            "    proxmox_validate_pct: false\n"
+            "    proxmox_default_storage: ''\n"
+            "    proxmox_lxc_global_defaults:\n"
+            "      node: ''\n"
+            "      ostemplate: ''\n"
+            "    proxmox_lxc_group_defaults:\n"
+            "      cores: 0\n"
+            "      memory: 1\n"
+            "      disk: ''\n"
+            "      netif: {}\n"
             "  children:\n"
             "    lxcs:\n"
-            "      vars:\n"
-            "        ansible_connection: local\n"
-            "        ansible_python_interpreter: '{{ ansible_playbook_python }}'\n"
-            "        proxmox_pct_delegate_host: localhost\n"
-            "        proxmox_api_host: localhost\n"
-            "        proxmox_host: 127.0.0.1\n"
-            f"        proxmox_ssh_port: {ssh_port}\n"
-            "        proxmox_validate_pct: false\n"
-            "        proxmox_default_storage: ''\n"
-            "        proxmox_lxc_global_defaults:\n"
-            "          node: ''\n"
-            "          ostemplate: ''\n"
-            "        proxmox_lxc_group_defaults:\n"
-            "          cores: 0\n"
-            "          memory: 1\n"
-            "          disk: ''\n"
-            "          netif: {}\n"
             "      hosts:\n"
             "        recovery-host:\n"
             "          proxmox_lxc_overrides:\n"
@@ -96,6 +97,10 @@ def main() -> int:
             "          proxmox_lxc_overrides:\n"
             "            vmid: 4202\n"
             "            hostname: unrelated-invalid-host\n"
+            "        unselected-host:\n"
+            "          proxmox_lxc_overrides:\n"
+            "            vmid: 4203\n"
+            "            hostname: unselected-host\n"
         )
 
         env = os.environ.copy()
@@ -106,8 +111,13 @@ def main() -> int:
         env["ANSIBLE_COLLECTIONS_PATH"] = str(temp_root / "empty-collections")
         env["ANSIBLE_COLLECTIONS_SCAN_SYS_PATH"] = "false"
         env["HOMELAB_IAC_LIFECYCLE_WRAPPER"] = "1"
+        # What ./recover.sh ssh-keys --limit passes.
+        limit = "recovery-host,unrelated-invalid-host"
         result = subprocess.run(
-            [*ANSIBLE_PLAYBOOK, "-i", str(inventory), str(PLAYBOOK)],
+            [
+                *ANSIBLE_PLAYBOOK, "-i", str(inventory), str(PLAYBOOK),
+                "--limit", limit, "-e", f"prerequisite_target_pattern={limit}",
+            ],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
