@@ -17,12 +17,19 @@ from scripts import live_execution  # noqa: E402
 def test_a_proxmox_that_never_answers_stops_the_run_and_the_connection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    pid_file = tmp_path / "ssh.pid"
     ssh = tmp_path / "ssh"
-    ssh.write_text(f"#!/bin/bash\necho $$ >{pid_file}\nexec sleep 60\n", encoding="utf-8")
+    ssh.write_text("#!/bin/bash\nexec sleep 60\n", encoding="utf-8")
     ssh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setattr(live_execution, "FLEET_LOCK_TIMEOUT_SECONDS", 1)
+    started = []
+    await_fleet_lock = live_execution.await_fleet_lock
+
+    def recorded(connection: subprocess.Popen[bytes]) -> None:
+        started.append(connection)
+        await_fleet_lock(connection)
+
+    monkeypatch.setattr(live_execution, "await_fleet_lock", recorded)
 
     with pytest.raises(SystemExit) as stop, live_execution.fleet_lock():
         pytest.fail("the lock was granted without an answer")
@@ -32,7 +39,7 @@ def test_a_proxmox_that_never_answers_stops_the_run_and_the_connection(
         "proxmox: lock check failed (no answer within 1s); this run not started"
         in capfd.readouterr().err
     )
-    assert not Path(f"/proc/{pid_file.read_text().strip()}").exists()
+    assert started[0].poll() is not None
 
 
 def test_ctrl_c_while_connecting_ends_the_connection(
@@ -43,7 +50,6 @@ def test_ctrl_c_while_connecting_ends_the_connection(
     ssh.write_text("#!/bin/bash\nexec sleep 60\n", encoding="utf-8")
     ssh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    monkeypatch.setattr(live_execution, "FLEET_RELEASE_TIMEOUT_SECONDS", 1)
     started = []
 
     def interrupted(connection: subprocess.Popen[bytes]) -> None:
@@ -87,16 +93,16 @@ def test_the_fleet_lock_outlives_the_wrappers_hold_while_a_playbook_runs(
 
 
 @pytest.mark.parametrize(
-    ("playbook", "configured", "expected"),
+    ("uses_vault", "configured", "expected"),
     [
-        ("site.yml", None, "default"),
-        ("site.yml", "/operator/vault-pass", "/operator/vault-pass"),
-        ("playbooks/lab-connectivity.yml", "/operator/vault-pass", None),
-        ("playbooks/lab-connectivity.yml", None, None),
+        (True, None, "default"),
+        (True, "/operator/vault-pass", "/operator/vault-pass"),
+        (False, "/operator/vault-pass", None),
+        (False, None, None),
     ],
 )
 def test_only_a_playbook_that_reads_the_vault_gets_its_password_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, playbook, configured, expected
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uses_vault, configured, expected
 ) -> None:
     monkeypatch.setattr(live_execution, "FLEET_STATE", tmp_path)
     (tmp_path / "vault-pass").write_text("fixture\n", encoding="utf-8")
@@ -104,7 +110,7 @@ def test_only_a_playbook_that_reads_the_vault_gets_its_password_file(
     if configured:
         monkeypatch.setenv("ANSIBLE_VAULT_PASSWORD_FILE", configured)
 
-    environment = live_execution.playbook_environment(playbook)
+    environment = live_execution.vault_environment(uses_vault)
 
     default = str(tmp_path / "vault-pass")
     assert environment.get("ANSIBLE_VAULT_PASSWORD_FILE") == (

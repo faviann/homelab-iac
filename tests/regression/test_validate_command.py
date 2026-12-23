@@ -22,7 +22,6 @@ LAUNCHER_TESTS = "tests/regression/test_lifecycle_launchers.py"
 DECISION = "lxc_lifecycle_decision_launcher.py"
 BARRIER = "lxc_lifecycle_planning_barrier_launcher.py"
 RUN_LOCK = "lifecycle_run_lock_launcher.py"
-TIMING_SENSITIVE = {RUN_LOCK, "proxmox_lxc_host_config_readiness_deadline_launcher.py"}
 
 # Seconds before a stuck run fails its test. A healthy one takes under one.
 DEADLINE = 20
@@ -342,12 +341,11 @@ def test_lifecycle_selects_launchers(
     for call in validate.calls:
         assert call["argv"][-len(selected) :] == node_ids
         assert "--exitfirst" not in call["argv"]
-    # Real pytest finds a test behind every node ID, and only the serial step,
-    # which has no workers, gets the launchers that discriminate on time.
+    # Real pytest finds a test behind every node ID. No launcher has to run alone.
     serial, parallel = (call["argv"][3:] for call in validate.calls)
     assert serial[:2] == ["-n", "0"]
-    assert collected(serial) == {name for name in selected if name in TIMING_SENSITIVE}
-    assert collected(parallel) == {name for name in selected if name not in TIMING_SENSITIVE}
+    assert collected(serial) == set()
+    assert collected(parallel) == set(selected)
 
 
 def collected(arguments: list[str]) -> set[str]:

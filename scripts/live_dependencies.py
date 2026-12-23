@@ -1,9 +1,9 @@
 """Reconcile the repository dependencies consumed by one live playbook.
 
-The registry is deliberately small and explicit. Each supported live playbook
-names only the collections and external roles it reaches. Dependencies install
-into the repository-owned paths configured by ``ansible.cfg`` and are verified
-at their exact declared pins before Ansible starts.
+Each operation's row in ``live_operations.py`` names only the collections and
+external roles its playbook reaches. Dependencies install into the
+repository-owned paths configured by ``ansible.cfg`` and are verified at their
+exact declared pins before Ansible starts.
 
 ``community.crypto`` is declared but consumed by no live operation. The Docker
 role is reached only by configure-capable lifecycle operations. The lifecycle
@@ -26,10 +26,11 @@ import json
 import subprocess
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+
+from scripts.live_operations import OPERATIONS, LiveOperation
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 COLLECTION_REQUIREMENTS = Path("collections/requirements.yml")
@@ -40,60 +41,8 @@ SSH_CONTROL_PATH_PARENT = Path(".ansible/cp")
 FLEET_KEY_RELATIVE_PATH = Path(".ansible/ssh/proxmox_lxc")
 
 
-@dataclass(frozen=True)
-class LiveOperation:
-    collections: tuple[str, ...]
-    roles: tuple[str, ...]
-    uses_ssh: bool
-
-
-class UnsupportedLiveOperation(Exception):
-    """The caller asked for a playbook the live-operation registry rejects."""
-
-
 class DependencyReconciliationError(Exception):
     """A consumed dependency could not be established at its declared version."""
-
-
-CONFIGURE_COLLECTIONS = (
-    "ansible.posix",
-    "community.docker",
-    "community.library_inventory_filtering_v1",
-    "community.proxmox",
-)
-CONFIGURE_ROLES = ("geerlingguy.docker",)
-
-# Hand-maintained: when a live playbook starts consuming a collection or an
-# external role, add it to that playbook's row in the same change. Nothing
-# detects the omission, and an existing installation masks it. Never widen a
-# row to a whole declaration file; a dependency one operation does not consume
-# must never block it.
-LIVE_OPERATIONS: dict[str, LiveOperation] = {
-    "site.yml": LiveOperation(CONFIGURE_COLLECTIONS, CONFIGURE_ROLES, True),
-    "playbooks/provision-lxcs.yml": LiveOperation(
-        ("community.proxmox",), (), True
-    ),
-    "playbooks/configure-lxcs.yml": LiveOperation(
-        CONFIGURE_COLLECTIONS, CONFIGURE_ROLES, True
-    ),
-    "playbooks/validate-infrastructure.yml": LiveOperation(
-        ("community.proxmox",), (), True
-    ),
-    "playbooks/add-ssh-keys-to-lxcs.yml": LiveOperation((), (), True),
-    "playbooks/enroll-proxmox-host-ssh.yml": LiveOperation((), (), True),
-    "playbooks/validate-credentials.yml": LiveOperation((), (), False),
-    "playbooks/lab-connectivity.yml": LiveOperation((), (), True),
-    "playbooks/proxmox_api_check.yml": LiveOperation((), (), False),
-    "playbooks/service-probe.yml": LiveOperation((), (), False),
-    "playbooks/service-journey.yml": LiveOperation((), (), False),
-}
-
-
-def select_operation(playbook: str) -> LiveOperation:
-    operation = LIVE_OPERATIONS.get(playbook)
-    if operation is None:
-        raise UnsupportedLiveOperation(f"Unsupported live playbook '{playbook}'")
-    return operation
 
 
 def _declared_versions(path: Path, key: str) -> dict[str, str]:
@@ -317,16 +266,15 @@ def _dependency_lock(project_root: Path) -> Iterator[None]:
         yield
 
 
-def reconcile(playbook: str, *, project_root: Path = PROJECT_ROOT) -> None:
-    operation = select_operation(playbook)
+def reconcile(operation: LiveOperation, *, project_root: Path = PROJECT_ROOT) -> None:
     if operation.collections or operation.roles:
-        consumer = f"Live playbook '{playbook}'"
+        consumer = f"Live playbook '{operation.playbook}'"
         with _dependency_lock(project_root):
             _reconcile_collections(project_root, consumer, operation.collections)
             _reconcile_roles(project_root, consumer, operation.roles)
     if operation.uses_ssh:
-        _require_fleet_key(playbook)
-        _ensure_ssh_control_path_parent(project_root, playbook)
+        _require_fleet_key(operation.playbook)
+        _ensure_ssh_control_path_parent(project_root, operation.playbook)
 
 
 def reconcile_declared_collections(*, project_root: Path = PROJECT_ROOT) -> None:
@@ -336,19 +284,21 @@ def reconcile_declared_collections(*, project_root: Path = PROJECT_ROOT) -> None
 
 
 def main(argv: list[str] | None = None) -> int:
+    operations = {
+        operation.playbook: operation
+        for rows in OPERATIONS.values()
+        for operation in rows.values()
+    }
     parser = argparse.ArgumentParser(prog="scripts.live_dependencies")
     target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--playbook")
+    target.add_argument("--playbook", choices=operations)
     target.add_argument("--declared-collections", action="store_true")
     arguments = parser.parse_args(argv)
     try:
         if arguments.declared_collections:
             reconcile_declared_collections()
         else:
-            reconcile(arguments.playbook)
-    except UnsupportedLiveOperation as error:
-        print(error, file=sys.stderr)
-        return 2
+            reconcile(operations[arguments.playbook])
     except DependencyReconciliationError as error:
         print(error, file=sys.stderr)
         return 1

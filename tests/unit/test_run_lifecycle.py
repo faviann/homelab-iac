@@ -28,10 +28,11 @@ class Launch:
         self.deferral = ""
         self.status = 0
 
-    def __call__(self, command, lock_class, playbook, arguments) -> int:
+    def __call__(self, command, operation, arguments) -> int:
         self.called = True
-        self.lock_class = lock_class
-        self.playbook = playbook
+        self.lock_class = operation.lock_class
+        self.playbook = operation.playbook
+        self.uses_vault = operation.uses_vault
         *self.arguments, self.deferral_argument = arguments
         self.deferral_file = Path(self.deferral_argument.removeprefix("lxc_busy_check_deferral_file="))
         if self.deferral:
@@ -93,6 +94,7 @@ HOSTS = "collie,portal,!workstation"
 def test_each_option_reaches_the_playbook(launch, arguments, lock_class, playbook, expected):
     assert exit_status(*arguments) == 0
     assert (launch.lock_class, launch.playbook) == (lock_class, playbook)
+    assert launch.uses_vault
     assert launch.arguments == expected
 
 
@@ -187,7 +189,7 @@ def test_invalid_usage_exits_2_without_running_or_repeating_the_value(launch, ca
 def test_help_names_every_operation(launch, capfd):
     assert exit_status("--help") == 0
     help_text = capfd.readouterr().out
-    assert all(operation in help_text for operation in run_lifecycle.OPERATIONS)
+    assert all(operation in help_text for operation in ("full", "provision", "configure"))
     assert not launch.called
 
 

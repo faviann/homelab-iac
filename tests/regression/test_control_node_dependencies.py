@@ -20,25 +20,23 @@ def run_playbook(
     playbook: Path,
     *,
     extra_vars: dict[str, object],
-    env: dict[str, str] | None = None,
-    tags: str | None = None,
+    env: dict[str, str],
+    inventory: str = "localhost,",
 ) -> subprocess.CompletedProcess[str]:
     command = [
         *ANSIBLE_PLAYBOOK,
         "-i",
-        "localhost,",
+        inventory,
         "-c",
         "local",
         str(playbook),
         "-e",
         json.dumps(extra_vars),
     ]
-    if tags:
-        command.extend(["--tags", tags])
     return subprocess.run(
         command,
         cwd=REPO_ROOT,
-        env={**os.environ, **(env or {})},
+        env={**os.environ, **env},
         capture_output=True,
         text=True,
         check=False,
@@ -67,15 +65,19 @@ def test_dependency_manifests_pin_exact_versions() -> None:
             assert EXACT_VERSION.fullmatch(str(entry["version"])), (manifest, entry)
 
 
-def test_controller_prerequisites_reject_a_missing_wrapper_marker() -> None:
+def test_a_lifecycle_run_without_the_wrapper_marker_stops_before_any_other_task() -> None:
     result = run_playbook(
-        REPO_ROOT / "playbooks" / "controller-prerequisites.yml",
-        extra_vars={},
+        REPO_ROOT / "site.yml",
+        # A guest, so that the plays behind the prerequisites have a target.
+        inventory="tests/regression/fixtures/controller_prerequisite_target_inventory.yml",
+        # A run the marker does not stop must not reach the real Proxmox host.
+        extra_vars={"proxmox_api_host": "proxmox.invalid"},
         env={"HOMELAB_IAC_LIFECYCLE_WRAPPER": ""},
-        tags="control_node_prerequisites",
     )
-    assert result.returncode == 2
-    assert "Lifecycle runs must use ./run.sh" in result.stdout + result.stderr
+    output = result.stdout + result.stderr
+    assert result.returncode == 2, output
+    assert "Lifecycle runs must use ./run.sh" in output
+    assert output.count("TASK [") == 1, output
 
 
 def test_controller_prerequisites_accept_the_marker_and_reject_a_missing_virtualenv(
@@ -87,7 +89,6 @@ def test_controller_prerequisites_accept_the_marker_and_reject_a_missing_virtual
         REPO_ROOT / "playbooks" / "controller-prerequisites.yml",
         extra_vars={"control_node_uv_virtualenv": str(missing_virtualenv)},
         env={"HOMELAB_IAC_LIFECYCLE_WRAPPER": "1"},
-        tags="control_node_prerequisites",
     )
     output = result.stdout + result.stderr
     assert result.returncode == 2, output

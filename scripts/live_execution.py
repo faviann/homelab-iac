@@ -27,7 +27,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from scripts.live_operations import LiveOperation
+
 FLEET_STATE = Path.home() / ".ansible"
 LOCK_FILE = FLEET_STATE / "homelab-iac-lifecycle.lock"
 # Must match proxmox_api_host; a test pins it.
@@ -42,12 +43,6 @@ LOCK_CLASSES = {
     "shared": (fcntl.LOCK_SH, False),
     "exclusive": (fcntl.LOCK_EX, True),
     "exclusive-local": (fcntl.LOCK_EX, False),
-}
-VAULT_FREE_PLAYBOOKS = {
-    "playbooks/lab-connectivity.yml",
-    "playbooks/add-ssh-keys-to-lxcs.yml",
-    "playbooks/enroll-proxmox-host-ssh.yml",
-    "playbooks/service-probe.yml",
 }
 
 
@@ -174,10 +169,16 @@ def fleet_lock() -> Iterator[None]:
             ssh.wait(timeout=FLEET_RELEASE_TIMEOUT_SECONDS)
 
 
-def playbook_environment(playbook: str) -> dict[str, str]:
-    environment = {**os.environ, "HOMELAB_IAC_LIFECYCLE_WRAPPER": "1"}
+def require_uv(command: str) -> None:
+    script = "source scripts/lib/uv-prerequisite.sh && require_uv"
+    if subprocess.call(["/bin/bash", "-c", script, command]):
+        raise SystemExit(1)
+
+
+def vault_environment(uses_vault: bool) -> dict[str, str]:
+    environment = {**os.environ}
     password_file = FLEET_STATE / "vault-pass"
-    if playbook in VAULT_FREE_PLAYBOOKS:
+    if not uses_vault:
         environment.pop("ANSIBLE_VAULT_PASSWORD_FILE", None)
         environment.pop("ANSIBLE_VAULT_IDENTITY_LIST", None)
     elif not environment.get("ANSIBLE_VAULT_PASSWORD_FILE") and password_file.is_file():
@@ -185,15 +186,10 @@ def playbook_environment(playbook: str) -> dict[str, str]:
     return environment
 
 
-def run_live_playbook(
-    command: str, lock_class: str, playbook: str, arguments: Sequence[str]
-) -> int:
+def run_live_playbook(command: str, operation: LiveOperation, arguments: Sequence[str]) -> int:
     """Return 0, or the failure's status. Exits instead when the run cannot start."""
-    os.chdir(PROJECT_ROOT)
-    require_uv = "source scripts/lib/uv-prerequisite.sh && require_uv"
-    if subprocess.call(["/bin/bash", "-c", require_uv, command]):
-        raise SystemExit(1)
-    lock_mode, takes_fleet_lock = LOCK_CLASSES[lock_class]
+    require_uv(command)
+    lock_mode, takes_fleet_lock = LOCK_CLASSES[operation.lock_class]
     try:
         with (
             machine_lock(lock_mode),
@@ -204,22 +200,20 @@ def run_live_playbook(
             signal.signal(signal.SIGINT, lambda *_: None)
             status = subprocess.call(
                 ["uv", "run", "--locked", "python", "-m", "scripts.live_dependencies",
-                 "--playbook", playbook],
+                 "--playbook", operation.playbook],
                 close_fds=False,
             )
             if status:
                 return status if status > 0 else 128 - status
-            print(f"Running Ansible playbook through uv: {playbook}\n{'─' * 40}", flush=True)
+            print(f"Running Ansible playbook through uv: {operation.playbook}\n{'─' * 40}", flush=True)
             failed = subprocess.call(
-                ["uv", "run", "--locked", "ansible-playbook", playbook, *arguments],
-                env=playbook_environment(playbook),
+                ["uv", "run", "--locked", "ansible-playbook", operation.playbook, *arguments],
+                env={
+                    **vault_environment(operation.uses_vault),
+                    "HOMELAB_IAC_LIFECYCLE_WRAPPER": "1",
+                },
                 close_fds=False,
             )
             return 1 if failed else 0
     except KeyboardInterrupt:
         raise SystemExit(130) from None
-
-
-if __name__ == "__main__":
-    command, lock_class, playbook, *arguments = sys.argv[1:]
-    raise SystemExit(run_live_playbook(command, lock_class, playbook, arguments))

@@ -57,3 +57,19 @@
   changed_when: false
   check_mode: false
   delegate_to: localhost
+
+# Any other failure, such as a busy host that drops the connection, says nothing
+# about trust, so it must not lead to an enrollment.
+- name: Require an answer on fleet key trust
+  ansible.builtin.assert:
+    that:
+      - >-
+        ssh_key_test.rc == 0
+        or 'Permission denied (' in ssh_key_test.stderr
+        or 'Host key verification failed' in ssh_key_test.stderr
+    fail_msg: >-
+      ssh to {{ proxmox_ssh_user }}@{{ proxmox_host }}:{{ proxmox_ssh_port }} failed,
+      and not because the host refused the fleet key or changed its own key.
+      Enrollment would not help. ssh reported:
+      {{ ssh_key_test.stderr | default('exit status ' ~ ssh_key_test.rc, true) }}
+    quiet: true
