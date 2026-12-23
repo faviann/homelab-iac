@@ -52,7 +52,7 @@
       when: hostvars[item].fleet_expected_owned_problem is defined
       run_once: true
 
-    - name: Assert an otherwise valid planner was blocked by its causative peer
+    - name: Assert the result names its cause
       ansible.builtin.assert:
         that:
           - fleet_expected_status_fragment in lxc_lifecycle_result.outcome.reason

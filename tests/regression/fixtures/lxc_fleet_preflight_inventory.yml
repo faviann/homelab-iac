@@ -25,6 +25,9 @@ all:
             - vmid: 5105
               name: removal-request
               status: stopped
+            - vmid: 5106
+              name: unmanaged-guest
+              status: running
         proxmox_lxc_global_defaults:
           node: pve-a
           ostemplate: local:vztmpl/debian-12-standard_12.2-1_amd64.tar.zst
@@ -79,6 +82,13 @@ all:
             vmid: 5105
             hostname: removal-request
             state: absent
+        observed_conflict:
+          proxmox_lxc:
+            vmid: 5106
+            hostname: observed-conflict
+          fleet_expected_status: planning_failed
+          fleet_expected_status_fragment: >-
+            Observed Proxmox identity conflicts with target 'observed_conflict'.
         absent_reservation:
           # This managed, currently absent LXC intentionally lacks every
           # non-identity contract field. Limited target runs must still reserve
