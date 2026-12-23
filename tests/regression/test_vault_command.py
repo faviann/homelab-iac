@@ -407,7 +407,7 @@ def test_a_failed_interactive_change_keeps_the_original_bytes(
     assert repo.vault.read_bytes() == before
 
 
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP])
 def test_an_interrupted_edit_keeps_the_original_bytes(
     repo: VaultRepo, number: signal.Signals
 ) -> None:

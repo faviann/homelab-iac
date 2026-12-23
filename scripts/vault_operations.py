@@ -62,11 +62,11 @@ def say(line: str, stream: int = 1) -> None:
         os.write(stream, f"{line}\n".encode())
 
 
-HANDLED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+HANDLED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 
 
 class Interrupts:
-    """HUP, INT and TERM end a prompt at once. Elsewhere they wait for the next check(), so
+    """HUP, INT, QUIT and TERM end a prompt at once. Elsewhere they wait for the next check(), so
     they never cut a cleanup short. The last check() is the commit point: after it, a signal
     changes nothing."""
 

@@ -270,7 +270,6 @@ class VaultRepo:
         output: list[str] = []
         yield output
         assert self.secret not in "".join(output)
-        assert self.sent_while_exiting is None or self.sent_while_exiting.exists()
         if vault != (self.vault.read_bytes() if self.vault.exists() else None):
             assert self.vault.read_bytes().startswith(HEADER)
         # rotate keeps ciphertext copies in ~/.ansible on purpose.
@@ -279,7 +278,9 @@ class VaultRepo:
         for path in self._files() - {self.vault, self.passphrase_file}:
             assert self.secret.encode() not in path.read_bytes(), path
         for event in self.events():
-            assert not Path(event.get("workspace", "/nonexistent")).exists()
+            workspace = Path(event.get("workspace", "/nonexistent"))
+            assert not workspace.exists(), f"decrypted file left in {workspace}"
+        assert self.sent_while_exiting is None or self.sent_while_exiting.exists()
 
     def _files(self) -> set[Path]:
         """Files in the repository and home, without git's, Python's, and uv's own."""
