@@ -1,13 +1,110 @@
 ---
-# Materialize: execute the compose manifest plan by syncing stack files and creating planned assets.
+# Materialize: render templates, plan what the Compose files declare, then write.
 
-- name: Plan desired stack materialization inputs
-  ansible.builtin.include_tasks:
-    file: planner.yml
-    apply:
-      no_log: true
+# The only render of stack templates. Content stays in this registered result.
+- name: Render planned stack templates
+  ansible.builtin.debug:
+    msg: "{{ lookup('ansible.builtin.template', item.source_path) }}"
+  vars:
+    stack_name: "{{ item.stack_name }}"
+    stack_vars: "{{ (lxc_docker_env_stack_vars | default({}))[item.stack_name] | default({}) }}"
+  loop: "{{ _stack_sync_templates }}"
+  loop_control:
+    label: "{{ item.relative_path }}"
+  register: _lxc_stack_sync_rendered_templates
+  ignore_errors: true
+  no_log: true
 
-# Outside the planner's no_log so an invalid declaration names its stack and path.
+- name: Fail when planned stack templates cannot render
+  ansible.builtin.fail:
+    msg: >-
+      Stack templates failed to render on {{ inventory_hostname }}: {{ _failed_templates | join(', ') }}.
+      Render errors are hidden because they can contain stack values.
+  vars:
+    _failed_templates: >-
+      {{
+        _lxc_stack_sync_rendered_templates.results
+        | selectattr('failed', 'defined') | selectattr('failed')
+        | map(attribute='item.relative_path') | sort
+      }}
+  when: _failed_templates | length > 0
+
+- name: Collect the stacks' Compose files
+  ansible.builtin.debug:
+    msg: >-
+      {%- set sources = [] -%}
+      {%- for rendered in _lxc_stack_sync_rendered_templates.results if rendered.item.relative_path is search(compose_file) -%}
+      {%- set _ = sources.append({'target_dir': rendered.item.dest_path | dirname, 'content': rendered.msg}) -%}
+      {%- endfor -%}
+      {%- for file in _stack_sync_static_files if file.relative_path is search(compose_file) -%}
+      {%- set _ = sources.append({
+        'target_dir': file.dest_path | dirname,
+        'content': lookup('ansible.builtin.file', file.source_path)
+      }) -%}
+      {%- endfor -%}
+      {{ sources }}
+  vars:
+    compose_file: '/compose(\.override)?\.ya?ml$'
+  register: _lxc_stack_sync_compose_sources
+  no_log: true
+
+# When two declarations name one path, the first wins.
+- name: Plan the stack directories, files, and their metadata
+  ansible.builtin.set_fact:
+    lxc_stack_sync_manifest_plan: >-
+      {%- set prereqs, managed = {}, {} -%}
+      {%- for source in _lxc_stack_sync_compose_sources.msg -%}
+      {%- set compose = source.content | from_yaml -%}
+      {%- set compose = compose if compose is mapping else {} -%}
+      {%- for path in [compose.get('x-prereq-dirs')] | select('sequence') | reject('string') | reject('mapping') | flatten(1)
+        if path is string -%}
+      {%- set path = path | regex_replace('^\./', source.target_dir ~ '/') -%}
+      {%- if path not in overridden -%}
+      {%- set _ = prereqs.setdefault(path, {
+        'path': path,
+        'owner': lxc_docker_environment_internal.docker_uid,
+        'group': lxc_docker_environment_internal.docker_gid,
+        'mode': '0755'
+      }) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- for entry in [compose.get('x-managed-files')] | select('sequence') | reject('string') | reject('mapping') | flatten(1)
+        if entry is mapping and entry.path is defined -%}
+      {%- set path = entry.path | regex_replace('^\./', source.target_dir ~ '/') -%}
+      {%- set _ = managed.setdefault(path, {
+        'path': path,
+        'parent': path | dirname,
+        'owner': entry.owner | default(defaults.owner),
+        'group': entry.group | default(defaults.group),
+        'mode': entry.mode | default(defaults.mode)
+      }) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {%- set files = {'files_to_render': [], 'files_to_copy': []} -%}
+      {%- for kind, planned in [('files_to_render', _stack_sync_templates), ('files_to_copy', _stack_sync_static_files)] -%}
+      {%- for file in planned -%}
+      {%- set metadata = managed.get(file.dest_path, defaults) -%}
+      {%- set _ = files[kind].append(file | combine({
+        'owner': metadata.owner, 'group': metadata.group, 'mode': metadata.mode
+      })) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{
+        files | combine({
+          'stack_dirs_to_create': (lxc_docker_env_desired_top_level_stack_dirs + _stack_sync_directories) | unique,
+          'prereq_dirs': prereqs.values() | list,
+          'managed_files': managed.values() | list
+        })
+      }}
+  vars:
+    overridden: "{{ lxc_docker_environment_internal.path_ownership_overrides | map(attribute='path') | list }}"
+    defaults:
+      owner: "{{ lxc_docker_environment_internal.shared_owner }}"
+      group: "{{ lxc_docker_environment_internal.shared_group }}"
+      mode: "0644"
+  no_log: true
+
+# Outside no_log so an invalid declaration names its stack and path.
 # Runs before any write, so a rejected declaration leaves the host untouched.
 - name: Read x-restart-on-change declarations
   ansible.builtin.set_fact:
@@ -17,11 +114,10 @@
 - name: Check which stack prereq dirs already exist
   ansible.builtin.stat:
     path: "{{ item.path }}"
-  loop: "{{ lxc_stack_sync_manifest_plan.prereq_dirs | default([]) }}"
+  loop: "{{ lxc_stack_sync_manifest_plan.prereq_dirs }}"
   loop_control:
     label: "{{ item.path }}"
   register: _stack_sync_prereq_dir_stats
-  when: (lxc_stack_sync_manifest_plan.prereq_dirs | default([])) | length > 0
 
 - name: Verify existing stack prereq paths are directories
   ansible.builtin.assert:
@@ -29,22 +125,19 @@
       - not item.stat.exists or (item.stat.isdir | default(false))
     fail_msg: >-
       Stack prerequisite path is not a directory: {{ item.item.path }}
-  loop: "{{ ((_stack_sync_prereq_dir_stats | default({})).results | default([])) }}"
+  loop: "{{ _stack_sync_prereq_dir_stats.results }}"
   loop_control:
     label: "{{ item.item.path }}"
 
 - name: Create per-host stack directories
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ lxc_docker_environment_internal.shared_mount_source }}/stacks/{{ item }}"
     state: directory
     owner: "{{ lxc_docker_environment_internal.shared_owner }}"
     group: "{{ lxc_docker_environment_internal.shared_group }}"
     mode: "0755"
-  loop: "{{ lxc_stack_sync_manifest_plan.stack_dirs_to_create | default([]) }}"
-  loop_control:
-    label: "{{ item | relpath(lxc_docker_environment_internal.shared_mount_source ~ '/stacks') }}"
+  loop: "{{ lxc_stack_sync_manifest_plan.stack_dirs_to_create }}"
   register: _stack_sync_stack_dir_results
-  when: (lxc_stack_sync_manifest_plan.stack_dirs_to_create | default([])) | length > 0
 
 - name: Write rendered templates (.j2) for per-host stacks
   ansible.builtin.copy:
@@ -58,7 +151,7 @@
     owner: "{{ item.owner }}"
     group: "{{ item.group }}"
     mode: "{{ item.mode }}"
-  loop: "{{ lxc_stack_sync_manifest_plan.files_to_render | default([]) }}"
+  loop: "{{ lxc_stack_sync_manifest_plan.files_to_render }}"
   loop_control:
     label: "{{ item.relative_path }}"
   register: _stack_sync_template_results
@@ -72,30 +165,10 @@
     owner: "{{ item.owner }}"
     group: "{{ item.group }}"
     mode: "{{ item.mode }}"
-  loop: "{{ lxc_stack_sync_manifest_plan.files_to_copy | default([]) }}"
+  loop: "{{ lxc_stack_sync_manifest_plan.files_to_copy }}"
   loop_control:
     label: "{{ item.relative_path }}"
   register: _stack_sync_copy_results
-
-- name: Limit stack prereq directory plan to missing paths
-  ansible.builtin.set_fact:
-    lxc_stack_sync_manifest_plan: >-
-      {{
-        lxc_stack_sync_manifest_plan
-        | combine(
-            {
-              'prereq_dirs': (
-                ((_stack_sync_prereq_dir_stats | default({})).results | default([]))
-                | rejectattr('stat.exists')
-                | map(attribute='item')
-                | list
-              )
-            },
-            recursive=True
-          )
-      }}
-  when: (lxc_stack_sync_manifest_plan.prereq_dirs | default([])) | length > 0
-  no_log: true
 
 - name: Ensure stack prereq dirs exist
   ansible.builtin.file:
@@ -104,11 +177,10 @@
     owner: "{{ item.owner }}"
     group: "{{ item.group }}"
     mode: "{{ item.mode }}"
-  loop: "{{ lxc_stack_sync_manifest_plan.prereq_dirs | default([]) }}"
+  loop: "{{ _stack_sync_prereq_dir_stats.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
   loop_control:
     label: "{{ item.path }}"
   register: _stack_sync_prereq_dir_results
-  when: (lxc_stack_sync_manifest_plan.prereq_dirs | default([])) | length > 0
 
 - name: Apply path-specific ownership overrides for stack data
   ansible.builtin.file:
@@ -117,24 +189,22 @@
     owner: "{{ item.owner }}"
     group: "{{ item.group }}"
     recurse: "{{ item.recurse | default(false) }}"
-  loop: "{{ lxc_stack_sync_manifest_plan.ownership_overrides | default([]) }}"
+  loop: "{{ lxc_docker_environment_internal.path_ownership_overrides if _stack_sync_source_dir.stat.exists else [] }}"
   loop_control:
     label: "{{ item.path }}"
   register: _stack_sync_ownership_override_results
-  when: (lxc_stack_sync_manifest_plan.ownership_overrides | default([])) | length > 0
 
 - name: Ensure managed file parent directories exist
   ansible.builtin.file:
-    path: "{{ item.path }}"
+    path: "{{ item.parent }}"
     state: directory
     owner: "{{ item.owner }}"
     group: "{{ item.group }}"
-    mode: "{{ item.mode }}"
-  loop: "{{ lxc_stack_sync_manifest_plan.managed_file_parent_dirs | default([]) }}"
+    mode: "0755"
+  loop: "{{ lxc_stack_sync_manifest_plan.managed_files | unique(attribute='parent') }}"
   loop_control:
-    label: "{{ item.path }}"
+    label: "{{ item.parent }}"
   register: _stack_sync_managed_file_parent_dir_results
-  when: (lxc_stack_sync_manifest_plan.managed_file_parent_dirs | default([])) | length > 0
 
 - name: Create managed files when absent
   ansible.builtin.copy:
@@ -147,7 +217,6 @@
   loop: >-
     {{
       lxc_stack_sync_manifest_plan.managed_files
-      | default([])
       | rejectattr('path', 'in', synced_file_paths)
       | list
     }}
@@ -179,27 +248,3 @@
     label: "{{ item.item.path }}"
   register: _stack_sync_managed_file_permission_results
   when: not item.changed
-
-- name: Publish materialization slice into stack reconciliation
-  ansible.builtin.set_fact:
-    _lxc_docker_env_reconciliation: >-
-      {{
-        (_lxc_docker_env_reconciliation | default({}))
-        | combine(
-            {
-              'materialized': {
-                'changed_results': (
-                  ((_stack_sync_stack_dir_results | default({})).results | default([]))
-                  + ((_stack_sync_template_results | default({})).results | default([]))
-                  + ((_stack_sync_copy_results | default({})).results | default([]))
-                  + ((_stack_sync_prereq_dir_results | default({})).results | default([]))
-                  + ((_stack_sync_ownership_override_results | default({})).results | default([]))
-                  + ((_stack_sync_managed_file_parent_dir_results | default({})).results | default([]))
-                  + ((_stack_sync_managed_file_create_results | default({})).results | default([]))
-                  + ((_stack_sync_managed_file_permission_results | default({})).results | default([]))
-                )
-              }
-            },
-            recursive=True
-          )
-      }}

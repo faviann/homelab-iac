@@ -25,51 +25,34 @@ non-directory paths and preserve metadata on existing directories.
 
 [stacks/README.md](../../../../stacks/README.md#restart-on-change) holds the contract.
 
-## ComposeManifestPlanner Contract
+## Selection
 
-`tasks/planner.yml` turns discovered per-host stack sources into one execution plan published as `lxc_stack_sync_manifest_plan`.
+`tasks/discover.yml` decides once which stacks a run touches. Every directory
+directly under the host's source folder is a stack, and `docker-agents` is one
+where it is enabled. `stack_filter` narrows the run to one stack, and a stack
+deferred by a busy check is left out. A source file belongs to the stack named
+by its first path component. A file directly under the host folder, or a hidden
+folder there, belongs to no stack and does not deploy.
 
-### Inputs
+A deployed stack is stale when neither the source nor `docker-agents` accounts
+for it, whatever this run's scope. A run with `stack_filter` quarantines nothing.
+When the source folder is missing, a deployed stack fails the run instead.
 
-- `lxc_docker_environment_internal.stacks_source`
-- `lxc_docker_environment_internal.shared_mount_source`
-- `lxc_docker_environment_internal.shared_owner`
-- `lxc_docker_environment_internal.shared_group`
-- `lxc_docker_environment_internal.docker_uid`
-- `lxc_docker_environment_internal.docker_gid`
-- `lxc_docker_environment_internal.path_ownership_overrides`
-- `lxc_docker_env_stack_vars`
-- `_per_host_j2_files.files`
-- `_per_host_static_files.files`
-- `_per_host_dirs.files`
+## Compose Declarations
 
-### Output
+`tasks/materialize.yml` renders the templates, then reads `x-prereq-dirs` and
+`x-managed-files` from every Compose file, before it writes anything:
 
-`lxc_stack_sync_manifest_plan` contains:
-
-- `stack_dirs_to_create`: absolute stack directory paths under the shared mount
-- `files_to_render`: templated source files with `source_path`, `dest_path`, `relative_path`, `stack_name`, and effective `owner`, `group`, and `mode`
-- `files_to_copy`: static source files with `source_path`, `dest_path`, `relative_path`, `stack_name`, and effective `owner`, `group`, and `mode`
-- `prereq_dirs`: resolved `x-prereq-dirs` creation candidates with `path`, `owner`, `group`, and `mode`; materialization narrows this to paths observed as missing
-- `ownership_overrides`: passthrough ownership override entries from `lxc_docker_environment_internal`
-- `managed_files`: resolved `x-managed-files` entries with `path`, `owner`, `group`, and `mode`
-- `managed_file_parent_dirs`: parent directories for managed files with `path`, `owner`, `group`, and `mode`
-
-### Guarantees
-
-- `managed_files` are deduplicated by `path`
-- relative `x-prereq-dirs` and `x-managed-files` paths are resolved from the compose target directory
-- `prereq_dirs` exclude paths that are already covered by `path_ownership_overrides`
-- `x-prereq-dirs` paths are created with shared Docker ownership and mode `0755` only when absent; existing directory metadata is preserved
-- synced files use matching `x-managed-files` metadata during their single render or copy; undeclared files use shared ownership and mode `0644`
-- managed files that are not repository-synced are created empty when absent and keep their declared metadata enforced without truncating existing content
-- `materialize.yml` consumes the plan and does not re-parse compose extensions inline
+- Relative paths are resolved from the Compose file's deployed directory. When two entries name one path, the first wins.
+- `x-prereq-dirs` paths are created with Docker user ownership and mode `0755` only when absent; existing directory metadata is preserved. Paths covered by `path_ownership_overrides` are left to those.
+- Synced files use matching `x-managed-files` metadata during their single render or copy; undeclared files use shared ownership and mode `0644`.
+- Managed files that are not repository-synced are created empty when absent and keep their declared metadata enforced without truncating existing content.
 
 ### Template Render Context
 
-Every stack template is rendered exactly once, by the planner task "Render planned stack templates". Compose discovery reads that result, and materialization writes it, so validation and the written file cannot disagree. A template sees:
+Every stack template is rendered exactly once, by the task "Render planned stack templates". The Compose declarations are read from that result, and materialization writes it, so validation and the written file cannot disagree. A template sees:
 
-- `item`: its `files_to_render` entry as built before metadata is applied, with `source_path`, `dest_path`, `relative_path`, and `stack_name`
+- `item`: its source entry, with `source_path`, `dest_path`, `relative_path`, and `stack_name`
 - `stack_name`: the stack's top-level directory name
 - `stack_vars`: `lxc_docker_env_stack_vars[stack_name]`, or `{}` when the stack declares none
 

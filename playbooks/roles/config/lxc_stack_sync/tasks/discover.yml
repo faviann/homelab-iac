@@ -11,33 +11,9 @@
       Call this role from config/lxc_docker_environment or provide that context
       explicitly for focused tests.
 
-- name: Initialize stack sync state
+# A failed run leaves this empty report, never the previous run's.
+- name: Clear the deployment report
   ansible.builtin.set_fact:
-    lxc_stack_sync_source_exists: false
-    lxc_docker_env_desired_top_level_stack_dirs: []
-    lxc_docker_env_stale_top_level_stack_dirs: []
-    lxc_stack_sync_restart_on_change: []
-    _lxc_docker_env_reconciliation:
-      discovered_stacks: []
-      managed_assets:
-        changed_results: "{{ lxc_stack_sync_managed_assets.changed_results | default([]) }}"
-      materialized:
-        changed_results: []
-      quarantined:
-        changed_results: []
-        stacks: []
-      started:
-        changed_results: []
-        skipped_stacks: []
-        recreated_services: []
-    lxc_stack_sync_manifest_plan:
-      stack_dirs_to_create: []
-      files_to_render: []
-      files_to_copy: []
-      prereq_dirs: []
-      ownership_overrides: []
-      managed_files: []
-      managed_file_parent_dirs: []
     lxc_docker_env_deployment_report:
       changed: false
       discovered_stacks: []
@@ -48,58 +24,21 @@
 - name: Check if per-host stacks source exists
   ansible.builtin.stat:
     path: "{{ lxc_docker_environment_internal.stacks_source }}"
-  register: _per_host_stacks_dir
+  register: _stack_sync_source_dir
   delegate_to: localhost
   become: false
 
-- name: Record whether per-host stack source exists
-  ansible.builtin.set_fact:
-    lxc_stack_sync_source_exists: "{{ _per_host_stacks_dir.stat.exists | default(false) }}"
-
-- name: Find template files (.j2) in per-host stacks
+- name: Find everything in the per-host stacks source
   ansible.builtin.find:
     paths: "{{ lxc_docker_environment_internal.stacks_source }}"
-    patterns: "*.j2"
+    excludes: .gitkeep
+    file_type: any
     hidden: true
     recurse: true
-    file_type: file
-  register: _per_host_j2_files
+  register: _stack_sync_source
   delegate_to: localhost
   become: false
-  when: _per_host_stacks_dir.stat.exists | default(false)
-
-- name: Find static files in per-host stacks
-  ansible.builtin.find:
-    paths: "{{ lxc_docker_environment_internal.stacks_source }}"
-    patterns: "*"
-    excludes: "*.j2,.gitkeep"
-    hidden: true
-    recurse: true
-    file_type: file
-  register: _per_host_static_files
-  delegate_to: localhost
-  become: false
-  when: _per_host_stacks_dir.stat.exists | default(false)
-
-- name: Find directories in per-host stacks
-  ansible.builtin.find:
-    paths: "{{ lxc_docker_environment_internal.stacks_source }}"
-    recurse: true
-    file_type: directory
-  register: _per_host_dirs
-  delegate_to: localhost
-  become: false
-  when: _per_host_stacks_dir.stat.exists | default(false)
-
-- name: Find top-level directories in per-host stacks
-  ansible.builtin.find:
-    paths: "{{ lxc_docker_environment_internal.stacks_source }}"
-    recurse: false
-    file_type: directory
-  register: _per_host_top_level_dirs
-  delegate_to: localhost
-  become: false
-  when: _per_host_stacks_dir.stat.exists | default(false)
+  when: _stack_sync_source_dir.stat.exists
 
 - name: Find deployed top-level stack directories
   ansible.builtin.find:
@@ -108,31 +47,22 @@
     file_type: directory
   register: _deployed_top_level_stack_dirs
 
-- name: Initialize desired top-level stack directories from managed assets
+# Independent of this run's scope: a deployed stack outside this list is stale.
+- name: Name every stack this host should have
   ansible.builtin.set_fact:
-    lxc_docker_env_desired_top_level_stack_dirs: >-
-      {%- set desired = [] -%}
-      {%- if docker_agents_enabled | default(false) -%}
-      {%- set _ = desired.append('docker-agents') -%}
-      {%- endif -%}
-      {{ desired | unique }}
-
-- name: Append per-host repo stack directories to desired stack set
-  ansible.builtin.set_fact:
-    lxc_docker_env_desired_top_level_stack_dirs: >-
+    _stack_sync_known_stacks: >-
       {{
-        (
-          lxc_docker_env_desired_top_level_stack_dirs
-          + (
-            _per_host_top_level_dirs.files | default([])
-            | map(attribute='path')
-            | map('basename')
-            | list
-          )
+        (['docker-agents'] if docker_agents_enabled | default(false) else [])
+        + (
+          _stack_sync_source.files | default([])
+          | selectattr('isdir')
+          | map(attribute='path')
+          | map('relpath', lxc_docker_environment_internal.stacks_source)
+          | reject('search', '^\\.|/')
+          | list
         )
         | unique
       }}
-  when: _per_host_stacks_dir.stat.exists | default(false)
 
 - name: Fail when repo stack source is missing but unmanaged deployed stacks exist
   ansible.builtin.assert:
@@ -142,7 +72,7 @@
           _deployed_top_level_stack_dirs.files | default([])
           | map(attribute='path')
           | map('basename')
-          | difference(lxc_docker_env_desired_top_level_stack_dirs | default([]))
+          | difference(_stack_sync_known_stacks)
           | list
           | length
         ) == 0
@@ -154,99 +84,45 @@
         _deployed_top_level_stack_dirs.files | default([])
         | map(attribute='path')
         | map('basename')
-        | difference(lxc_docker_env_desired_top_level_stack_dirs | default([]))
+        | difference(_stack_sync_known_stacks)
         | list
         | join(', ')
       }}
-  when: not (_per_host_stacks_dir.stat.exists | default(false))
+  when: not _stack_sync_source_dir.stat.exists
 
-- name: Build list of stale deployed top-level stack directories
-  ansible.builtin.set_fact:
-    lxc_docker_env_stale_top_level_stack_dirs: >-
-      {{
-        _deployed_top_level_stack_dirs.files | default([])
-        | map(attribute='path')
-        | map('basename')
-        | difference(lxc_docker_env_desired_top_level_stack_dirs | default([]))
-        | list
-      }}
-  when: _per_host_stacks_dir.stat.exists | default(false)
-
-- name: Fail when stack_filter is used but stacks source is absent
-  ansible.builtin.assert:
-    that: lxc_stack_sync_source_exists | bool
-    fail_msg: >-
-      stack_filter '{{ stack_filter }}' was requested but the per-host stacks source
-      directory does not exist at {{ lxc_docker_environment_internal.stacks_source }}.
-  when: stack_filter is defined and stack_filter is not none
-
-- name: Assert stack_filter names a known stack
+- name: Fail when stack_filter names no stack in the source
   ansible.builtin.assert:
     that:
-      - stack_filter | length > 0
-      - stack_filter in lxc_docker_env_desired_top_level_stack_dirs
+      - _stack_sync_source_dir.stat.exists
+      - stack_filter in _stack_sync_known_stacks
     fail_msg: >-
-      stack_filter '{{ stack_filter }}' not found. Known stacks:
-      {{ lxc_docker_env_desired_top_level_stack_dirs | join(', ') }}
-  when: stack_filter is defined and stack_filter is not none
+      stack_filter '{{ stack_filter }}' not found in {{ lxc_docker_environment_internal.stacks_source }}.
+      Known stacks: {{ _stack_sync_known_stacks | join(', ') }}
+  when: stack_filter | default(none) is not none
 
-- name: Scope desired stacks to stack_filter
+# The only place that decides which stacks this run touches. Files follow their
+# first path component, so a stack never picks up another one's. A stack deferred
+# by a busy check is neither synced, started, nor stale.
+- name: Select this run's stacks and their source files
   ansible.builtin.set_fact:
-    lxc_docker_env_desired_top_level_stack_dirs: "{{ [stack_filter] }}"
-  when: stack_filter is defined and stack_filter is not none
-
-- name: Suppress stale stack list when stack_filter is active
-  ansible.builtin.set_fact:
-    lxc_docker_env_stale_top_level_stack_dirs: []
-  when: stack_filter is defined and stack_filter is not none
-
-- name: Scope per-host find results to stack_filter
-  ansible.builtin.set_fact:
-    _per_host_j2_files:
-      files: >-
-        {{
-          _per_host_j2_files.files | default([])
-          | selectattr('path', 'search', '/' ~ stack_filter ~ '/')
-          | list
-        }}
-    _per_host_static_files:
-      files: >-
-        {{
-          _per_host_static_files.files | default([])
-          | selectattr('path', 'search', '/' ~ stack_filter ~ '/')
-          | list
-        }}
-    _per_host_dirs:
-      files: >-
-        {{
-          _per_host_dirs.files | default([])
-          | selectattr('path', 'search', '/' ~ stack_filter ~ '/')
-          | list
-        }}
-  when: stack_filter is defined and stack_filter is not none
-
-# Runs after the stale list, so a deferred stack is neither synced, started,
-# nor quarantined: its files on disk keep matching its running containers.
-# find returns normalized paths, so the anchor normalizes the source too.
-- name: Leave stacks deferred by a busy check untouched
-  ansible.builtin.set_fact:
-    lxc_docker_env_desired_top_level_stack_dirs: >-
-      {{ lxc_docker_env_desired_top_level_stack_dirs | difference(deferred) }}
-    _per_host_j2_files:
-      files: "{{ _per_host_j2_files.files | default([]) | rejectattr('path', 'search', pattern) | list }}"
-    _per_host_static_files:
-      files: "{{ _per_host_static_files.files | default([]) | rejectattr('path', 'search', pattern) | list }}"
-    _per_host_dirs:
-      files: "{{ _per_host_dirs.files | default([]) | rejectattr('path', 'search', pattern) | list }}"
+    lxc_docker_env_desired_top_level_stack_dirs: "{{ selected }}"
+    lxc_docker_env_stale_top_level_stack_dirs: >-
+      {{ deployed | difference(_stack_sync_known_stacks) if filter is none else [] }}
+    _stack_sync_selected: >-
+      {%- set kept, stacks = [], selected -%}
+      {%- for entry in _stack_sync_source.files | default([]) if entry.isdir or entry.isreg -%}
+      {%- set path = entry.path | relpath(lxc_docker_environment_internal.stacks_source) -%}
+      {%- if path.split('/')[0] in stacks and path is not match(lxc_stack_sync_deploy_exclude_regex) -%}
+      {%- set _ = kept.append({'path': path, 'isdir': entry.isdir}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ kept }}
   vars:
+    filter: "{{ stack_filter | default(none) }}"
+    deployed: "{{ _deployed_top_level_stack_dirs.files | map(attribute='path') | map('basename') | list }}"
     deferred: >-
       {{ (lxc_busy_check_result | default({})).deferred_stacks | default([]) | map(attribute='stack') | list }}
-    pattern: >-
-      {{
-        '^' ~ ('/' ~ lxc_docker_environment_internal.stacks_source | relpath('/')) | regex_escape
-        ~ '/(' ~ (deferred | map('regex_escape') | join('|')) ~ ')(/|$)'
-      }}
-  when: deferred | length > 0
+    selected: "{{ (_stack_sync_known_stacks if filter is none else [filter]) | reject('in', deferred) | list }}"
 
 # Files Git ignores, such as bytecode a local test run leaves behind, never
 # deploy; untracked files that are not ignored still do. A source outside a
@@ -256,77 +132,40 @@
   ansible.builtin.command:
     argv: "{{ ['git', '-C', lxc_docker_environment_internal.stacks_source, 'check-ignore', '--'] + paths }}"
   vars:
-    paths: >-
-      {{
-        (
-          _per_host_j2_files.files | default([])
-          + _per_host_static_files.files | default([])
-          + _per_host_dirs.files | default([])
-        )
-        | map(attribute='path')
-        | map('relpath', lxc_docker_environment_internal.stacks_source)
-        | list
-      }}
-  register: _per_host_ignored_paths
+    paths: "{{ _stack_sync_selected | map(attribute='path') | list }}"
+  register: _stack_sync_ignored
   changed_when: false
   failed_when: >-
-    _per_host_ignored_paths.rc not in [0, 1]
-    and 'not a git repository' not in _per_host_ignored_paths.stderr
+    _stack_sync_ignored.rc not in [0, 1]
+    and 'not a git repository' not in _stack_sync_ignored.stderr
   check_mode: false
   delegate_to: localhost
   become: false
-  when:
-    - _per_host_stacks_dir.stat.exists | default(false)
-    - paths | length > 0
+  when: paths | length > 0
 
-- name: Filter stack-local docs and metadata from deployment discovery
+# A template wins over a static file with the same deployed path.
+- name: List the directories, templates, and files to deploy
   ansible.builtin.set_fact:
-    _per_host_j2_files:
-      files: "{{ deployable_j2_files }}"
-    _per_host_static_files:
-      files: "{{ deployable_static_files }}"
-    _per_host_dirs:
-      files: "{{ deployable_dirs }}"
-  vars:
-    ignored: "{{ _per_host_ignored_paths.stdout_lines | default([]) }}"
-    deployable_j2_files: >-
-      {%- set kept = [] -%}
-      {%- for file in _per_host_j2_files.files | default([]) -%}
-      {%- set relative_path = file.path | relpath(lxc_docker_environment_internal.stacks_source) -%}
-      {%- if not (relative_path is match(lxc_stack_sync_deploy_exclude_regex) or relative_path in ignored) -%}
-      {%- set _ = kept.append(file) -%}
-      {%- endif -%}
-      {%- endfor -%}
-      {{ kept }}
-    deployable_static_files: >-
-      {%- set kept = [] -%}
-      {%- for file in _per_host_static_files.files | default([]) -%}
-      {%- set relative_path = file.path | relpath(lxc_docker_environment_internal.stacks_source) -%}
-      {%- if not (relative_path is match(lxc_stack_sync_deploy_exclude_regex) or relative_path in ignored) -%}
-      {%- set _ = kept.append(file) -%}
-      {%- endif -%}
-      {%- endfor -%}
-      {{ kept }}
-    deployable_dirs: >-
-      {%- set kept = [] -%}
-      {%- for directory in _per_host_dirs.files | default([]) -%}
-      {%- set relative_path = directory.path | relpath(lxc_docker_environment_internal.stacks_source) -%}
-      {%- if not (relative_path is match(lxc_stack_sync_deploy_exclude_regex) or relative_path in ignored) -%}
-      {%- set _ = kept.append(directory) -%}
-      {%- endif -%}
-      {%- endfor -%}
-      {{ kept }}
-  when: _per_host_stacks_dir.stat.exists | default(false)
-
-- name: Publish discovery slice into stack reconciliation
-  ansible.builtin.set_fact:
-    _lxc_docker_env_reconciliation: >-
+    _stack_sync_directories: "{{ kept | selectattr('isdir') | map(attribute='path') | list }}"
+    _stack_sync_templates: "{{ templates }}"
+    _stack_sync_static_files: >-
       {{
-        (_lxc_docker_env_reconciliation | default({}))
-        | combine(
-            {
-              'discovered_stacks': (lxc_docker_env_desired_top_level_stack_dirs | default([]))
-            },
-            recursive=True
-          )
+        files | rejectattr('source_path', 'search', '\.j2$')
+        | rejectattr('dest_path', 'in', templates | map(attribute='dest_path') | list) | list
       }}
+  vars:
+    kept: >-
+      {{ _stack_sync_selected | rejectattr('path', 'in', _stack_sync_ignored.stdout_lines | default([])) | list }}
+    templates: "{{ files | selectattr('source_path', 'search', '\\.j2$') | list }}"
+    files: >-
+      {%- set files = [] -%}
+      {%- for path in kept | rejectattr('isdir') | map(attribute='path') -%}
+      {%- set relative_path = path | regex_replace('\.j2$', '') -%}
+      {%- set _ = files.append({
+        'source_path': lxc_docker_environment_internal.stacks_source ~ '/' ~ path,
+        'dest_path': lxc_docker_environment_internal.shared_mount_source ~ '/stacks/' ~ relative_path,
+        'relative_path': relative_path,
+        'stack_name': path.split('/')[0]
+      }) -%}
+      {%- endfor -%}
+      {{ files }}

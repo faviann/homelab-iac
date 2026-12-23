@@ -8,52 +8,24 @@
     owner: "{{ lxc_docker_environment_internal.shared_owner }}"
     group: "{{ lxc_docker_environment_internal.shared_group }}"
     mode: "0755"
+  when: lxc_docker_env_stale_top_level_stack_dirs | length > 0
 
 - name: Stop stale deployed top-level stack projects
   ansible.builtin.command:
-    argv: [docker, compose, -p, "{{ item.path | basename }}", down, --remove-orphans]
-    chdir: "{{ item.path }}"
-  loop: "{{ _deployed_top_level_stack_dirs.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path | basename }}"
+    argv: [docker, compose, -p, "{{ item }}", down, --remove-orphans]
+    chdir: "{{ lxc_docker_environment_internal.shared_mount_source }}/stacks/{{ item }}"
+  loop: "{{ lxc_docker_env_stale_top_level_stack_dirs }}"
   failed_when: false
   changed_when: false
-  when: (item.path | basename) in lxc_docker_env_stale_top_level_stack_dirs
 
 - name: Quarantine stale deployed top-level stack directories
   ansible.builtin.command:
     argv:
       - mv
-      - "{{ item.path }}"
+      - "{{ lxc_docker_environment_internal.shared_mount_source }}/stacks/{{ item }}"
       - >-
         {{ lxc_docker_environment_internal.stale_stack_quarantine_root
-        }}/{{ item.path | basename }}-{{ ansible_date_time.iso8601_basic_short }}
-  loop: "{{ _deployed_top_level_stack_dirs.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path | basename }}"
+        }}/{{ item }}-{{ ansible_date_time.iso8601_basic_short }}
+  loop: "{{ lxc_docker_env_stale_top_level_stack_dirs }}"
   register: _stack_sync_quarantine_results
   changed_when: true
-  when: (item.path | basename) in lxc_docker_env_stale_top_level_stack_dirs
-
-- name: Publish quarantine slice into stack reconciliation
-  ansible.builtin.set_fact:
-    _lxc_docker_env_reconciliation: >-
-      {{
-        (_lxc_docker_env_reconciliation | default({}))
-        | combine(
-            {
-              'quarantined': {
-                'changed_results': (((_stack_sync_quarantine_results | default({})).results | default([]))),
-                'stacks': (
-                  (((_stack_sync_quarantine_results | default({})).results | default([]))
-                  | selectattr('changed', 'defined')
-                  | selectattr('changed')
-                  | map(attribute='item.path')
-                  | map('basename')
-                  | list)
-                )
-              }
-            },
-            recursive=True
-          )
-      }}
