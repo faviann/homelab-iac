@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import os
-import socket
 import socketserver
 import subprocess
 import threading
-import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -53,10 +51,7 @@ def fake_proxmox_ssh(bin_dir: Path, fleet_dir: Path, proxmox: str = "free") -> d
 
 
 SSHD_CONFIG = """
-Port {port}
-ListenAddress 127.0.0.1
 HostKey {root}/host_key
-PidFile {root}/sshd.pid
 AuthorizedKeysFile {root}/authorized_keys
 StrictModes no
 UsePAM no
@@ -107,21 +102,20 @@ def write_fleet_key(
     return private_key
 
 
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-def wait_for_port(port: int) -> None:
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=1).close()
-            return
-        except OSError:
-            time.sleep(0.1)
-    raise RuntimeError(f"sshd did not start listening on port {port}")
+@contextmanager
+def _listening(handler: type[socketserver.BaseRequestHandler]) -> Iterator[int]:
+    """Serve ``handler`` on a 127.0.0.1 port that is bound before it is yielded."""
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+    # An ssh connection kept open for reuse outlives the caller.
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 @contextmanager
@@ -129,27 +123,28 @@ def local_sshd(root: Path) -> Iterator[int]:
     """Run an unprivileged sshd on 127.0.0.1 that trusts ``root/authorized_keys``.
 
     The caller writes that file, before or while the server runs: sshd reads it
-    on every login. Yields the listening port.
+    on every login. Yields the listening port. Each connection goes to an
+    ``sshd -i`` of its own, so the port is listening before any sshd starts.
     """
     subprocess.run(
         ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(root / "host_key")],
         check=True,
         capture_output=True,
     )
-    port = free_port()
-    (root / "sshd_config").write_text(SSHD_CONFIG.format(port=port, root=root))
+    (root / "sshd_config").write_text(SSHD_CONFIG.format(root=root))
     with (root / "sshd.log").open("w", encoding="utf-8") as log:
-        sshd = subprocess.Popen(
-            [str(SSHD), "-D", "-e", "-f", str(root / "sshd_config")],
-            stdout=subprocess.DEVNULL,
-            stderr=log,
-        )
-        try:
-            wait_for_port(port)
+
+        class Session(socketserver.BaseRequestHandler):
+            def handle(self) -> None:
+                subprocess.run(
+                    [str(SSHD), "-i", "-e", "-f", str(root / "sshd_config")],
+                    stdin=self.request,
+                    stdout=self.request,
+                    stderr=log,
+                )
+
+        with _listening(Session) as port:
             yield port
-        finally:
-            sshd.terminate()
-            sshd.wait()
 
 
 class _SshPortHandler(socketserver.BaseRequestHandler):
@@ -160,12 +155,5 @@ class _SshPortHandler(socketserver.BaseRequestHandler):
 @contextmanager
 def local_ssh_port() -> Iterator[int]:
     """Bind a listening port so a trust probe fails on authentication, not reachability."""
-    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _SshPortHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield server.server_address[1]
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+    with _listening(_SshPortHandler) as port:
+        yield port
