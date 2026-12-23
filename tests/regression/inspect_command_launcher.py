@@ -641,6 +641,9 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
             pinned_entry = f"[127.0.0.1]:{guest_port}"
             fleet_dir = home / ".ansible"
             (fleet_dir / f"known_hosts.127.0.0.1-{guest_port}").write_text(f"{pinned_entry} {other_key}\n")
+            (fleet_dir / f"known_hosts.localhost-{proxmox_port}").write_text(
+                f"[localhost]:{proxmox_port} {other_key}\n"
+            )
             result = subprocess.run(
                 [str(INSPECT), "connectivity"],
                 cwd=REPO_ROOT,
@@ -667,8 +670,8 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
         failures.append("the impostor's key was not refused as unreachable")
     if not re.search(r"unreadable\s+:.*failed=1", output) or ": unreadable (" in output:
         failures.append("an unreadable running guest did not fail before connecting")
-    if "SSH unreachable: stopped" not in output or "ssh-" in fleet.get(f"known_hosts.localhost-{proxmox_port}", ""):
-        failures.append("a stopped guest was pinned or failed the pin")
+    if "SSH unreachable: stopped" not in output or "ssh-" in fleet[f"known_hosts.localhost-{proxmox_port}"]:
+        failures.append("a stopped guest failed the pin or kept a stale entry")
     if failures:
         raise AssertionError(
             "\n".join(failures) + f"\n{output}\nfleet known_hosts:\n{fleet}"
