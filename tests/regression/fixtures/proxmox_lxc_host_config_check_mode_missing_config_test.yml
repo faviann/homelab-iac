@@ -24,9 +24,7 @@
       lxc_disable_apparmor: true
       configure_nvidia_runtime: false
       rootfs_size_gb: 16
-    changed_categories: >-
-      {{ proxmox_lxc_host_config_result.components | dict2items
-         | selectattr('value.changed') | map(attribute='key') | sort }}
+    changed_categories: "{{ proxmox_lxc_host_config_result.changed_categories | sort }}"
   tasks:
     # The role's nested concern path is intentional and part of this production-hierarchy fixture.
     - name: Include host configuration role for the missing config  # noqa: role-name[path]

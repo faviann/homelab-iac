@@ -1,0 +1,13 @@
+---
+- name: Reconcile a container whose config must not be written
+  block:
+    - name: Include host configuration role for the refused container  # noqa: role-name[path]
+      ansible.builtin.include_role:
+        name: infrastructure/proxmox_lxc_host_config
+      vars:
+        proxmox_lxc_contract:
+          host_config: "{{ host_config | combine({'vmid': refused_vmid}) }}"
+  rescue:
+    - name: Record why the role refused
+      ansible.builtin.set_fact:
+        refusals: "{{ refusals | default({}) | combine({refused_vmid | string: ansible_failed_result.msg}) }}"

@@ -43,16 +43,6 @@ ACKNOWLEDGED_OPT_OUTS: dict[tuple[str, str], str] = {
         "read-only host validation",
     ("playbooks/roles/infrastructure/proxmox_host_bootstrap/tasks/validation.yml", "Assert lxc-pve meets nested Docker minimum"):
         "assert over the probes above",
-    ("playbooks/roles/infrastructure/proxmox_lxc_host_config/tasks/config_file_bind_mounts.yml", "Get current bind mounts"):
-        "reads the pct config so check mode can report the diff",
-    ("playbooks/roles/infrastructure/proxmox_lxc_host_config/tasks/config_file_wireguard.yml", "Get current WireGuard tun device access"):
-        "reads the pct config so check mode can report the diff",
-    ("playbooks/roles/infrastructure/proxmox_lxc_host_config/tasks/config_file_nvidia.yml", "Get current NVIDIA GPU configuration lines"):
-        "reads the pct config so check mode can report the diff",
-    ("playbooks/roles/infrastructure/proxmox_lxc_host_config/tasks/config_file_sysctls.yml", "Get current sysctl and AppArmor configuration"):
-        "reads the pct config so check mode can report the diff",
-    ("playbooks/roles/infrastructure/proxmox_lxc_host_config/tasks/config_file_idmap.yml", "Get current UID/GID ID mappings"):
-        "reads the pct config so check mode can report the diff",
     ("playbooks/roles/provisioning/proxmox_lxc_fleet_preflight/tasks/main.yml", "Verify API observation permission for each targeted LXC"):
         "read-only GET; check mode must not treat an unauditable guest as absent",
 }

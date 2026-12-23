@@ -52,22 +52,10 @@
     infrastructure_proxmox_lxc_host_config_rootfs_declared_gb
     < infrastructure_proxmox_lxc_host_config_rootfs_actual_gb
 
-# A grow is online, so it never asks for a restart.
-- name: Publish root disk reconciliation result
+- name: Record a root disk change
   ansible.builtin.set_fact:
-    infrastructure_proxmox_lxc_host_config_component_results: >-
-      {{
-        infrastructure_proxmox_lxc_host_config_component_results
-        | combine(
-            {
-              'rootfs': {
-                'changed': (
-                  infrastructure_proxmox_lxc_host_config_rootfs_declared_gb
-                  > infrastructure_proxmox_lxc_host_config_rootfs_actual_gb
-                ),
-                'restart_required': false
-              }
-            },
-            recursive=True
-          )
-      }}
+    infrastructure_proxmox_lxc_host_config_changed_categories: >-
+      {{ infrastructure_proxmox_lxc_host_config_changed_categories + ['rootfs'] }}
+  when: >-
+    infrastructure_proxmox_lxc_host_config_rootfs_declared_gb
+    > infrastructure_proxmox_lxc_host_config_rootfs_actual_gb
