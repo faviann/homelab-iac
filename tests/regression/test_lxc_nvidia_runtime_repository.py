@@ -106,7 +106,8 @@ def test_only_publishing_refreshes_the_apt_cache_before_the_toolkit_install(tmp_
         [*ansible_playbook_command(), "-i", "unpublished,published",
          "-e", f"temp_root={tmp_path}", str(PLAYBOOK)],
         cwd=REPO_ROOT,
-        env=env | {"ANSIBLE_ROLES_PATH": f"{tmp_path}/roles:{ROLES}"},
+        # A host variable that shares a name with the script's own must not reach it.
+        env=env | {"ANSIBLE_ROLES_PATH": f"{tmp_path}/roles:{ROLES}", "repo": "/nonexistent"},
         capture_output=True,
         text=True,
     )

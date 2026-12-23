@@ -55,6 +55,8 @@
           - "{{ lxc_nvidia_runtime_repo_list_url }}"
           - "{{ lxc_nvidia_runtime_keyring_path }}"
           - "{{ lxc_nvidia_runtime_repo_list_path }}"
+        # Otherwise a host variable named repo or url would rewrite the script.
+        expand_argument_vars: false
       register: _nvidia_repo_added
       changed_when: "'published' in _nvidia_repo_added.stdout_lines"
 
