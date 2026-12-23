@@ -21,4 +21,3 @@
     name: provisioning/proxmox_lxc_fleet_preflight
   vars:
     proxmox_fleet_target_hosts: "{{ hostvars.localhost.proxmox_lifecycle_compiled_target_hosts }}"
-  when: proxmox_fleet_preflight_enabled | bool

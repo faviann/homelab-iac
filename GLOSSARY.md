@@ -85,10 +85,6 @@ _Avoid_: Action list, task list
 The guarantee that no lifecycle action starts until every targeted LXC has a valid LXC lifecycle plan. A planning failure for any one target blocks actions for the whole targeted LXC set.
 _Avoid_: Validation gate
 
-**Lifecycle policy**:
-The persistent inventory rules, set by the operator, that decide how strictly mismatches fail planning.
-_Avoid_: Approval, confirmation
-
 **LXC lifecycle result**:
 The per-LXC record that a lifecycle run reports: the plan, its outcome, and the LXC observation before and after. Every targeted LXC gets a result, including targets that the planning barrier blocked.
 _Avoid_: Action report

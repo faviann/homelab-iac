@@ -12,14 +12,6 @@
           Invalid proxmox_lifecycle_intent '{{ proxmox_lifecycle_intent }}'.
           Expected one of: validate_only, provision_only, configure_only, full.
 
-    - name: Merge lifecycle policy defaults
-      ansible.builtin.set_fact:
-        proxmox_lifecycle_policy_effective: >-
-          {{
-            proxmox_lifecycle_policy_default
-            | combine(proxmox_lifecycle_policy | default({}), recursive=True)
-          }}
-
     - name: Compile desired LXC specification
       ansible.builtin.import_tasks: compile.yml
   rescue:

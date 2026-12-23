@@ -7,9 +7,8 @@
 - name: Compose semantic lifecycle plan
   ansible.builtin.set_fact:
     proxmox_lxc_lifecycle_plan: >-
-      {%- set validation_failed = proxmox_lifecycle_observation.status | default('ok') == 'mismatch' -%}
-      {%- set provisions = proxmox_lifecycle_intent in ['provision_only', 'full'] and not validation_failed -%}
-      {%- set configures = proxmox_lifecycle_intent in ['configure_only', 'full'] and not validation_failed -%}
+      {%- set provisions = proxmox_lifecycle_intent in ['provision_only', 'full'] -%}
+      {%- set configures = proxmox_lifecycle_intent in ['configure_only', 'full'] -%}
       {%- set absent = proxmox_lifecycle_runtime_state == 'absent' -%}
       {%- set stopped = proxmox_lifecycle_runtime_state == 'stopped' -%}
       {%- if not provisions -%}
@@ -20,9 +19,7 @@
       {%-   set transition = 'provision' -%}
       {%- endif -%}
       {%- set prepare_guest = provisions or (configures and not absent) -%}
-      {%- if validation_failed -%}
-      {%-   set reason = proxmox_lifecycle_observation.message | default('Lifecycle validation failed') -%}
-      {%- elif transition == 'start' -%}
+      {%- if transition == 'start' -%}
       {%-   set reason = 'Existing stopped container will be started because guest configuration requires it.' -%}
       {%- elif transition == 'provision' and absent -%}
       {%-   set reason = 'Container is absent from Proxmox, so it will be provisioned.' -%}
@@ -45,13 +42,6 @@
           'reason': reason
         }
       }}
-
-- name: Enforce strict validation
-  ansible.builtin.fail:
-    msg: "{{ proxmox_lifecycle_observation.message | default('Lifecycle validation failed') }}"
-  when:
-    - proxmox_lifecycle_policy_effective.strict_validation | bool
-    - proxmox_lifecycle_observation.status | default('ok') == 'mismatch'
 
 - name: Require a running container for configure-only lifecycle
   ansible.builtin.fail:

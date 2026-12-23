@@ -1,78 +1,19 @@
 ---
-- name: Seed the LXC observation from fleet preflight
+- name: Adopt the target's fleet preflight observation
   ansible.builtin.set_fact:
-    proxmox_lifecycle_observation: >-
-      {{
-        lxc_validation_results[inventory_hostname]
-        if (
-          lxc_validation_results is defined
-          and inventory_hostname in lxc_validation_results
-        )
-        else {}
-      }}
-    proxmox_lifecycle_runtime_state: >-
-      {{
-        (
-          lxc_validation_results[inventory_hostname].runtime_state
-          if (
-            lxc_validation_results is defined
-            and inventory_hostname in lxc_validation_results
-          )
-          else 'unknown'
-        )
-      }}
+    proxmox_lifecycle_observation: "{{ (lxc_validation_results | default({}))[inventory_hostname] | default({}) }}"
 
-- name: Reject incomplete or target-specific fleet preflight observations
+- name: Reject a missing or mismatched observation
   ansible.builtin.fail:
     msg: >-
       {{
         proxmox_lifecycle_observation.message
-        if (
-          proxmox_lifecycle_observation.status | default('ok') == 'mismatch'
-          and proxmox_lifecycle_observation.type | default('')
-            in ['preflight_failed', 'identity_conflict']
-        )
-        else 'Fleet preflight did not provide a common Proxmox observation for ' ~ inventory_hostname ~ '.'
+        | default('Fleet preflight did not provide a common Proxmox observation for ' ~ inventory_hostname ~ '.')
       }}
-  when:
-    - proxmox_fleet_preflight_enabled | bool
-    - >-
-      (
-        not (proxmox_lifecycle_collect_all_planning_problems | default(false) | bool)
-        and proxmox_lifecycle_observation.status | default('ok') == 'mismatch'
-        and proxmox_lifecycle_observation.type | default('')
-          in ['preflight_failed', 'identity_conflict']
-      )
-      or proxmox_lifecycle_observation | length == 0
-      or not (proxmox_lifecycle_observation.common_observation | default(false) | bool)
-
-- name: Observe current container runtime state for legacy direct-role callers
-  ansible.builtin.include_tasks: observe_runtime_state.yml
-  when:
-    - not (proxmox_fleet_preflight_enabled | bool)
-    - proxmox_lifecycle_observation | length == 0
-
-- name: Adopt the local LXC observation for legacy direct-role callers
-  ansible.builtin.set_fact:
-    proxmox_lifecycle_runtime_state: "{{ proxmox_lifecycle_observed_runtime_state }}"
-    proxmox_lifecycle_observation: >-
-      {{
-        {
-          'status': 'ok',
-          'type': 'absent_ok' if proxmox_lifecycle_observed_runtime_state == 'absent' else 'match_ok',
-          'message': (
-            'Container does not exist in Proxmox'
-            if proxmox_lifecycle_observed_runtime_state == 'absent'
-            else 'Lifecycle inspection derived from live container state'
-          ),
-          'remediation': []
-        }
-      }}
-  when:
-    - not (proxmox_fleet_preflight_enabled | bool)
-    - proxmox_lifecycle_observation | length == 0
+  when: proxmox_lifecycle_observation.status | default('missing') != 'ok'
 
 - name: Record pre-action lifecycle observation
   ansible.builtin.set_fact:
+    proxmox_lifecycle_runtime_state: "{{ proxmox_lifecycle_observation.runtime_state }}"
     proxmox_lxc_lifecycle_observation_before:
-      runtime_state: "{{ proxmox_lifecycle_runtime_state }}"
+      runtime_state: "{{ proxmox_lifecycle_observation.runtime_state }}"

@@ -12,8 +12,6 @@ all:
         proxmox_default_idmap: []
         proxmox_lxc_disable_root_password: true
         proxmox_lifecycle_intent: validate_only
-        proxmox_lifecycle_policy:
-          strict_validation: false
         proxmox_fleet_observation_override:
           containers:
             - vmid: 5101
