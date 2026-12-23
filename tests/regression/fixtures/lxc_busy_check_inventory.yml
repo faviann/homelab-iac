@@ -97,5 +97,6 @@ all:
         # deferral line, so ./run.sh does not exit 3 for it.
         workstation:
           busy_check_vmid: 7311
-          proxmox_skip_self: false
+          # A string, as ./run.sh passes it with -e, and a non-empty string is true.
+          proxmox_skip_self: "false"
           lxc_busy_check_override: true
