@@ -169,8 +169,8 @@
         - "{{ workstation_setup_profile_hook_path }}"
       register: first_login_artifacts
 
-    # The rendered content is verified by the focused first-login fixture; this
-    # run proves the baseline role installs both artifacts.
+    # test_workstation_first_login_setup_contract.py runs the rendered scripts;
+    # this run proves the baseline role installs both.
     - name: Assert the baseline role installed the first-login command and login hook
       ansible.builtin.assert:
         that:
