@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 
 import yaml
@@ -32,28 +33,40 @@ def mask_value(value: str) -> str:
     )
 
 
-def main() -> int:
-    """Mask vault-derived values in one merged-host inventory document."""
-    inventory = yaml.safe_load(sys.stdin) or {}
-    if not isinstance(inventory, dict):
-        raise ValueError("merged inventory output must be a mapping")
-
+def mask_inventory(inventory: dict[str, object]) -> dict[str, object]:
+    """Mask vault-derived values in one merged-host inventory."""
     vault_values = tuple(
         str(value)
         for key, value in inventory.items()
-        if key.startswith("vault_")
-        and len(str(value)) >= 8
+        if key.startswith("vault_") and len(str(value)) >= 8
     )
-    for key, value in inventory.items():
-        rendered_value = str(value)
-        if key.startswith("vault_") or any(
-            vault_value in rendered_value for vault_value in vault_values
-        ):
-            inventory[key] = mask_value(rendered_value)
+    return {
+        key: mask_value(str(value))
+        if key.startswith("vault_") or any(secret in str(value) for secret in vault_values)
+        else value
+        for key, value in inventory.items()
+    }
 
-    yaml.safe_dump(inventory, sys.stdout, allow_unicode=True, sort_keys=False)
+
+def main(host: str) -> int:
+    """Print one host's complete masked variables, or nothing at all."""
+    try:
+        merged = subprocess.run(
+            ["uv", "run", "--locked", "ansible-inventory", "-i", "inventory/hosts.yml",
+             "-e", "@inventory/vault.yml", "--host", host, "--yaml"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        ).stdout
+        output = yaml.safe_dump(
+            mask_inventory(yaml.safe_load(merged)), allow_unicode=True, sort_keys=False
+        )
+    # An error, a traceback, or an interrupt can quote an unmasked value.
+    except BaseException:
+        return 1
+    print(output, end="")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1]))

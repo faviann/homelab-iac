@@ -87,16 +87,16 @@ def test_the_fleet_lock_outlives_the_wrappers_hold_while_a_playbook_runs(
 
 
 @pytest.mark.parametrize(
-    ("playbook", "configured", "expected"),
+    ("uses_vault", "configured", "expected"),
     [
-        ("site.yml", None, "default"),
-        ("site.yml", "/operator/vault-pass", "/operator/vault-pass"),
-        ("playbooks/lab-connectivity.yml", "/operator/vault-pass", None),
-        ("playbooks/lab-connectivity.yml", None, None),
+        (True, None, "default"),
+        (True, "/operator/vault-pass", "/operator/vault-pass"),
+        (False, "/operator/vault-pass", None),
+        (False, None, None),
     ],
 )
 def test_only_a_playbook_that_reads_the_vault_gets_its_password_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, playbook, configured, expected
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uses_vault, configured, expected
 ) -> None:
     monkeypatch.setattr(live_execution, "FLEET_STATE", tmp_path)
     (tmp_path / "vault-pass").write_text("fixture\n", encoding="utf-8")
@@ -104,7 +104,7 @@ def test_only_a_playbook_that_reads_the_vault_gets_its_password_file(
     if configured:
         monkeypatch.setenv("ANSIBLE_VAULT_PASSWORD_FILE", configured)
 
-    environment = live_execution.playbook_environment(playbook)
+    environment = live_execution.vault_environment(uses_vault)
 
     default = str(tmp_path / "vault-pass")
     assert environment.get("ANSIBLE_VAULT_PASSWORD_FILE") == (

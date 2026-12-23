@@ -101,9 +101,9 @@ Collections are pinned in `collections/requirements.yml` and external roles in
 `requirements/roles.yml`. Each live command reconciles the subset it consumes
 before Ansible starts, so `./run.sh provision` never waits on the Docker role
 and `./inspect.sh credentials` never waits on a collection at all. That holds
-because `scripts/live_dependencies.py` records what each playbook reaches; it
-does not infer new consumption. When a live playbook begins consuming a
-collection or external role, update its `LIVE_OPERATIONS` row in the same
+because `scripts/live_operations.py` records what each playbook reaches; nothing
+infers new consumption. When a live playbook begins consuming a
+collection or external role, update its `OPERATIONS` row there in the same
 change. An existing installation can otherwise mask a stale row.
 
 Reconciliation installs into the repository-owned `collections/` and
@@ -389,8 +389,8 @@ After initial setup, all subsequent playbook runs will use passwordless SSH auth
 
 ### Module not found
 
-- Live commands reconcile only dependencies listed in their `LIVE_OPERATIONS`
-  row. For a missing module, verify that its collection is both exactly pinned
+- Live commands reconcile only dependencies listed in their
+  `scripts/live_operations.py` row. For a missing module, verify that its collection is both exactly pinned
   and listed for the playbook; an existing installation can mask a stale row.
 
 ### Python import errors

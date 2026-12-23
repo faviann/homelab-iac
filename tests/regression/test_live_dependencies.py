@@ -6,7 +6,6 @@ import configparser
 import fcntl
 import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -17,51 +16,34 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from ansible_test_helper import write_fleet_key  # noqa: E402
+from ansible_test_helper import fake_proxmox_ssh, write_fleet_key  # noqa: E402
 
+from scripts import live_dependencies  # noqa: E402
 from scripts.live_dependencies import (  # noqa: E402
     COLLECTIONS_PATH,
     FLEET_KEY_CREATION,
-    LIVE_OPERATIONS,
     ROLES_PATH,
     SSH_CONTROL_PATH_PARENT,
     DependencyReconciliationError,
-    UnsupportedLiveOperation,
     reconcile,
 )
+from scripts.live_operations import OPERATIONS, LiveOperation  # noqa: E402
 
-PUBLIC_COMMANDS = ("scripts/run_lifecycle.py", "inspect.sh", "recover.sh")
-PLAYBOOK_TOKEN = re.compile(r"site\.yml|playbooks/[A-Za-z0-9_-]+\.yml")
-POISON_ROLE = "example.explodes"
+NEEDS_COLLECTION = LiveOperation("fixture.yml", "shared", collections=("community.proxmox",))
+NEEDS_ROLE = LiveOperation("fixture.yml", "shared", roles=("geerlingguy.docker",))
+NEEDS_SSH = LiveOperation("fixture.yml", "shared", uses_ssh=True)
+
+# Stands in for `uv run --locked ansible-galaxy`. GALAXY_INSTALLS_VERSION lets a
+# test stage an installer that reports success while leaving the wrong version.
 FAKE_UV = """#!/usr/bin/env python3
-import os
-import sys
-
-arguments = sys.argv[1:]
-while arguments and arguments[0] in ("run", "--locked"):
-    arguments.pop(0)
-os.execvp(arguments[0], arguments)
-"""
-
-# GALAXY_INSTALLS_VERSION lets a test stage an installer that reports success
-# while leaving the wrong version behind. The poison-role check fails loudly if
-# reconciliation ever widens back to the whole declaration file.
-FAKE_GALAXY = f"""#!/usr/bin/env python3
 import json
 import os
 import sys
 from pathlib import Path
 
-arguments = sys.argv[1:]
+arguments = sys.argv[4:]
 with Path(os.environ["GALAXY_LOG"]).open("a", encoding="utf-8") as log:
     log.write(" ".join(arguments) + "\\n")
-
-touched = list(arguments)
-if "-r" in arguments:
-    touched.append(Path(arguments[arguments.index("-r") + 1]).read_text(encoding="utf-8"))
-if any({POISON_ROLE!r} in fragment for fragment in touched):
-    sys.stderr.write("refusing to resolve {POISON_ROLE}\\n")
-    raise SystemExit(9)
 
 if os.environ.get("GALAXY_EXIT"):
     raise SystemExit(int(os.environ["GALAXY_EXIT"]))
@@ -75,7 +57,7 @@ if arguments[0] == "collection":
     manifest = install_path / "ansible_collections" / namespace / collection
     manifest.mkdir(parents=True, exist_ok=True)
     (manifest / "MANIFEST.json").write_text(
-        json.dumps({{"collection_info": {{"version": version}}}}), encoding="utf-8"
+        json.dumps({"collection_info": {"version": version}}), encoding="utf-8"
     )
 else:
     name, declared = spec.split(",")
@@ -83,19 +65,18 @@ else:
     meta = install_path / name / "meta"
     meta.mkdir(parents=True, exist_ok=True)
     (meta / ".galaxy_install_info").write_text(
-        f"version: {{version}}\\n", encoding="utf-8"
+        f"version: {version}\\n", encoding="utf-8"
     )
 """
 
-# Records every uv invocation, and runs the real reconciler when asked for one,
-# so a test can tell "reconciled and rejected" from "never reconciled at all".
+# Records every uv invocation, and runs the real reconciler when asked for one.
 RECORDING_UV = """#!/usr/bin/env python3
 import json
 import os
 import sys
 arguments = sys.argv[1:]
 with open(os.environ["UV_RECORD"], "a", encoding="utf-8") as record:
-    record.write(json.dumps(arguments) + "\\n")
+    record.write(json.dumps([arguments[2:], os.environ.get("ANSIBLE_VAULT_PASSWORD_FILE")]) + "\\n")
 if "scripts.live_dependencies" in arguments:
     os.execv(sys.executable, [sys.executable, *arguments[arguments.index("python") + 1:]])
 """
@@ -120,13 +101,10 @@ def fixture_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     fixture_bin = tmp_path / "bin"
     fixture_bin.mkdir()
     write_executable(fixture_bin / "uv", FAKE_UV)
-    write_executable(fixture_bin / "ansible-galaxy", FAKE_GALAXY)
 
     monkeypatch.setenv("PATH", f"{fixture_bin}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("GALAXY_LOG", str(tmp_path / "galaxy.log"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    write_fleet_key(tmp_path / "home")
-    monkeypatch.chdir(project_root)
     return project_root
 
 
@@ -176,30 +154,72 @@ def installed_role(project_root: Path, name: str) -> str | None:
     return str(yaml.safe_load(install_info.read_text(encoding="utf-8"))["version"])
 
 
-def galaxy_ran() -> bool:
-    return Path(os.environ["GALAXY_LOG"]).exists()
+def galaxy_installed() -> list[str]:
+    log = Path(os.environ["GALAXY_LOG"])
+    if not log.exists():
+        return []
+    # "collection install name:version ..." or "role install --force name,version ..."
+    calls = [line.replace("--force ", "").split() for line in log.read_text().splitlines()]
+    return [f"{kind} {spec}" for kind, _, spec, *_ in calls]
 
 
-def test_registry_covers_exactly_the_publicly_reachable_live_playbooks() -> None:
-    reachable = {
-        token
-        for command in PUBLIC_COMMANDS
-        for token in PLAYBOOK_TOKEN.findall(
-            (REPO_ROOT / command).read_text(encoding="utf-8")
-        )
-    }
-    assert reachable == set(LIVE_OPERATIONS)
-    for playbook in LIVE_OPERATIONS:
-        assert (REPO_ROOT / playbook).is_file()
-
-
-def test_every_consumed_dependency_is_declared_with_an_exact_pin() -> None:
-    """A registry name the declarations do not pin fails every live run."""
+def test_every_row_names_a_playbook_and_exactly_pinned_dependencies() -> None:
+    """A name the declarations do not pin fails every live run."""
     collections = declared("collections/requirements.yml", "collections")
     roles = declared("requirements/roles.yml", "roles")
-    for operation in LIVE_OPERATIONS.values():
-        assert set(operation.collections) <= set(collections)
-        assert set(operation.roles) <= set(roles)
+    for rows in OPERATIONS.values():
+        for operation in rows.values():
+            assert (REPO_ROOT / operation.playbook).is_file()
+            assert set(operation.collections) <= set(collections)
+            assert set(operation.roles) <= set(roles)
+
+
+CONFIGURE = [
+    "collection ansible.posix:1.0.0",
+    "collection community.docker:1.0.0",
+    "collection community.library_inventory_filtering_v1:1.0.0",
+    "collection community.proxmox:1.0.0",
+    "role geerlingguy.docker,1.0.0",
+]
+PLAN = ["collection community.proxmox:1.0.0"]
+
+
+@pytest.mark.parametrize(
+    ("command", "name", "installs", "needs_fleet_key"),
+    [
+        ("run.sh", "full", CONFIGURE, True),
+        ("run.sh", "provision", PLAN, True),
+        ("run.sh", "configure", CONFIGURE, True),
+        ("inspect.sh", "credentials", [], False),
+        ("inspect.sh", "connectivity", [], True),
+        ("inspect.sh", "containers", [], False),
+        ("inspect.sh", "plan", PLAN, True),
+        ("inspect.sh", "probe", [], False),
+        ("inspect.sh", "journey", [], False),
+        ("recover.sh", "proxmox-host-ssh", [], True),
+        ("recover.sh", "ssh-keys", [], True),
+    ],
+)
+def test_each_operation_reconciles_what_its_playbook_consumes_and_no_more(
+    fixture_project: Path, command: str, name: str, installs: list[str], needs_fleet_key: bool
+) -> None:
+    """Shared declarations are not a shared contract: other pins never take part."""
+    declare(
+        fixture_project,
+        {
+            **{spec.split()[1].split(":")[0]: "1.0.0" for spec in CONFIGURE[:-1]},
+            "community.crypto": "1.0.0",
+        },
+        {"geerlingguy.docker": "1.0.0", "example.unused": "1.0.0"},
+    )
+
+    try:
+        reconcile(OPERATIONS[command][name], project_root=fixture_project)
+    except DependencyReconciliationError as error:
+        assert needs_fleet_key and "which is absent" in str(error)
+    else:
+        assert not needs_fleet_key
+    assert galaxy_installed() == installs
 
 
 def test_repository_paths_match_the_normal_ansible_configuration() -> None:
@@ -215,50 +235,15 @@ def test_repository_paths_match_the_normal_ansible_configuration() -> None:
     )
 
 
-def test_docker_role_is_claimed_only_by_configure_capable_operations() -> None:
-    assert LIVE_OPERATIONS["playbooks/provision-lxcs.yml"].roles == ()
-    for playbook in ("site.yml", "playbooks/configure-lxcs.yml"):
-        assert "geerlingguy.docker" in LIVE_OPERATIONS[playbook].roles
-
-    for playbook in ("playbooks/validate-credentials.yml", "playbooks/proxmox_api_check.yml"):
-        operation = LIVE_OPERATIONS[playbook]
-        assert operation.collections == ()
-        assert operation.roles == ()
-        assert operation.uses_ssh is False
-
-
-def test_unsupported_playbook_is_rejected_before_any_reconciliation(
-    fixture_project: Path,
-) -> None:
-    with pytest.raises(UnsupportedLiveOperation) as failure:
-        reconcile("playbooks/unsupported.yml", project_root=fixture_project)
-    assert "Unsupported live playbook 'playbooks/unsupported.yml'" in str(failure.value)
-    assert not galaxy_ran()
-
-
-def test_missing_consumed_collection_is_installed_at_the_declared_version(
-    fixture_project: Path,
+@pytest.mark.parametrize("installed", [None, "1.6.0"])
+def test_a_missing_or_drifting_collection_is_installed_at_the_declared_version(
+    fixture_project: Path, installed: str | None
 ) -> None:
     declare(fixture_project, {"community.proxmox": "2.0.0"}, {})
+    if installed:
+        install_collection(fixture_project, "community.proxmox", installed)
 
-    reconcile(
-        "playbooks/provision-lxcs.yml",
-        project_root=fixture_project,
-    )
-
-    assert installed_collection(fixture_project, "community.proxmox") == "2.0.0"
-
-
-def test_drifting_consumed_collection_is_returned_to_the_declared_version(
-    fixture_project: Path,
-) -> None:
-    declare(fixture_project, {"community.proxmox": "2.0.0"}, {})
-    install_collection(fixture_project, "community.proxmox", "1.6.0")
-
-    reconcile(
-        "playbooks/provision-lxcs.yml",
-        project_root=fixture_project,
-    )
+    reconcile(NEEDS_COLLECTION, project_root=fixture_project)
 
     assert installed_collection(fixture_project, "community.proxmox") == "2.0.0"
 
@@ -267,12 +252,9 @@ def test_matching_consumed_collection_costs_no_install(fixture_project: Path) ->
     declare(fixture_project, {"community.proxmox": "2.0.0"}, {})
     install_collection(fixture_project, "community.proxmox", "2.0.0")
 
-    reconcile(
-        "playbooks/provision-lxcs.yml",
-        project_root=fixture_project,
-    )
+    reconcile(NEEDS_COLLECTION, project_root=fixture_project)
 
-    assert not galaxy_ran()
+    assert galaxy_installed() == []
 
 
 def test_install_that_leaves_the_wrong_version_fails_naming_the_playbook(
@@ -282,13 +264,10 @@ def test_install_that_leaves_the_wrong_version_fails_naming_the_playbook(
     monkeypatch.setenv("GALAXY_INSTALLS_VERSION", "1.6.0")
 
     with pytest.raises(DependencyReconciliationError) as failure:
-        reconcile(
-            "playbooks/provision-lxcs.yml",
-            project_root=fixture_project,
-        )
+        reconcile(NEEDS_COLLECTION, project_root=fixture_project)
 
     message = str(failure.value)
-    assert "playbooks/provision-lxcs.yml" in message
+    assert "fixture.yml" in message
     assert "community.proxmox 2.0.0" in message
     assert "1.6.0" in message
 
@@ -300,12 +279,9 @@ def test_failing_installer_fails_naming_the_playbook(
     monkeypatch.setenv("GALAXY_EXIT", "3")
 
     with pytest.raises(DependencyReconciliationError) as failure:
-        reconcile(
-            "playbooks/provision-lxcs.yml",
-            project_root=fixture_project,
-        )
+        reconcile(NEEDS_COLLECTION, project_root=fixture_project)
 
-    assert "playbooks/provision-lxcs.yml" in str(failure.value)
+    assert "fixture.yml" in str(failure.value)
     assert "community.proxmox 2.0.0" in str(failure.value)
 
 
@@ -315,32 +291,23 @@ def test_consumed_but_undeclared_collection_fails_clearly(
     declare(fixture_project, {}, {})
 
     with pytest.raises(DependencyReconciliationError) as failure:
-        reconcile(
-            "playbooks/provision-lxcs.yml",
-            project_root=fixture_project,
-        )
+        reconcile(NEEDS_COLLECTION, project_root=fixture_project)
 
     message = str(failure.value)
-    assert "playbooks/provision-lxcs.yml" in message
+    assert "fixture.yml" in message
     assert "community.proxmox" in message
     assert "collections/requirements.yml" in message
-    assert not galaxy_ran()
+    assert galaxy_installed() == []
 
 
 def test_consumed_but_undeclared_role_fails_clearly(fixture_project: Path) -> None:
-    declare(
-        fixture_project,
-        {name: "1.0.0" for name in LIVE_OPERATIONS["site.yml"].collections},
-        {},
-    )
-    for name in LIVE_OPERATIONS["site.yml"].collections:
-        install_collection(fixture_project, name, "1.0.0")
+    declare(fixture_project, {}, {})
 
     with pytest.raises(DependencyReconciliationError) as failure:
-        reconcile("site.yml", project_root=fixture_project)
+        reconcile(NEEDS_ROLE, project_root=fixture_project)
 
     message = str(failure.value)
-    assert "site.yml" in message
+    assert "fixture.yml" in message
     assert "geerlingguy.docker" in message
     assert "requirements/roles.yml" in message
 
@@ -348,87 +315,35 @@ def test_consumed_but_undeclared_role_fails_clearly(fixture_project: Path) -> No
 def test_consumed_external_role_is_reconciled_and_verified(
     fixture_project: Path,
 ) -> None:
-    declare(
-        fixture_project,
-        {name: "9.9.9" for name in LIVE_OPERATIONS["site.yml"].collections},
-        {"geerlingguy.docker": "7.9.0"},
-    )
-    for name in LIVE_OPERATIONS["site.yml"].collections:
-        install_collection(fixture_project, name, "9.9.9")
+    declare(fixture_project, {}, {"geerlingguy.docker": "7.9.0"})
 
-    reconcile("site.yml", project_root=fixture_project)
+    reconcile(NEEDS_ROLE, project_root=fixture_project)
 
     assert installed_role(fixture_project, "geerlingguy.docker") == "7.9.0"
 
 
-def test_unconsumed_role_never_participates_in_a_configure_run(
-    fixture_project: Path,
+def test_ssh_operation_creates_the_control_path_parent_without_the_dependency_lock(
+    fixture_project: Path, tmp_path: Path
 ) -> None:
-    """A role declared beside a consumed one must not be resolved at all."""
-    declare(
-        fixture_project,
-        {name: "9.9.9" for name in LIVE_OPERATIONS["site.yml"].collections},
-        {"geerlingguy.docker": "7.9.0", POISON_ROLE: "1.0.0"},
-    )
-    for name in LIVE_OPERATIONS["site.yml"].collections:
-        install_collection(fixture_project, name, "9.9.9")
+    write_fleet_key(tmp_path / "home")
+    # A directory in its place fails any attempt to open the lock.
+    (fixture_project / ".ansible/dependencies.lock").mkdir(parents=True)
 
-    reconcile("site.yml", project_root=fixture_project)
-
-    assert installed_role(fixture_project, "geerlingguy.docker") == "7.9.0"
-    assert installed_role(fixture_project, POISON_ROLE) is None
-
-
-def test_unconsumed_collection_drift_does_not_block_the_operation(
-    fixture_project: Path,
-) -> None:
-    """The acceptance criterion: shared declarations are not a shared contract."""
-    declare(
-        fixture_project,
-        {"community.proxmox": "2.0.0", "community.crypto": "3.3.0"},
-        {"geerlingguy.docker": "7.9.0"},
-    )
-    install_collection(fixture_project, "community.proxmox", "2.0.0")
-    install_collection(fixture_project, "community.crypto", "0.0.1")
-
-    reconcile(
-        "playbooks/provision-lxcs.yml",
-        project_root=fixture_project,
-    )
-
-    assert not galaxy_ran()
-    assert installed_collection(fixture_project, "community.crypto") == "0.0.1"
-
-
-def test_api_only_operation_needs_neither_declarations_nor_a_control_path(
-    fixture_project: Path,
-) -> None:
-    reconcile("playbooks/proxmox_api_check.yml", project_root=fixture_project)
-
-    assert not galaxy_ran()
-    assert not (fixture_project / ".ansible" / "cp").exists()
-
-
-def test_ssh_operation_creates_the_repository_control_path_parent(
-    fixture_project: Path,
-) -> None:
-    reconcile("playbooks/lab-connectivity.yml", project_root=fixture_project)
+    reconcile(NEEDS_SSH, project_root=fixture_project)
 
     control_path_parent = fixture_project / ".ansible" / "cp"
-    assert control_path_parent.is_dir()
     assert control_path_parent.stat().st_mode & 0o777 == 0o700
 
 
 def test_documented_first_fleet_key_works_from_a_fresh_home(
-    fixture_project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    fixture_project: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    fresh_home = tmp_path / "fresh-home"
-    fresh_home.mkdir()
-    monkeypatch.setenv("HOME", str(fresh_home))
+    home = tmp_path / "home"
+    home.mkdir()
 
-    with pytest.raises(DependencyReconciliationError, match="which is absent"):
-        reconcile("playbooks/lab-connectivity.yml", project_root=fixture_project)
-    assert list(fresh_home.iterdir()) == []
+    assert live_dependencies.main(["--playbook", "playbooks/lab-connectivity.yml"]) == 1
+    assert "which is absent" in capfd.readouterr().err
+    assert list(home.iterdir()) == []
 
     subprocess.run(
         ["bash", "-c", FLEET_KEY_CREATION],
@@ -437,38 +352,7 @@ def test_documented_first_fleet_key_works_from_a_fresh_home(
         capture_output=True,
     )
 
-    reconcile("playbooks/lab-connectivity.yml", project_root=fixture_project)
-
-
-def test_dependency_free_ssh_operation_does_not_wait_for_dependency_lock(
-    fixture_project: Path,
-) -> None:
-    lock_path = fixture_project / ".ansible/dependencies.lock"
-    lock_path.parent.mkdir(parents=True)
-    command = [
-        sys.executable,
-        "-c",
-        (
-            "import sys; from pathlib import Path; "
-            "from scripts.live_dependencies import reconcile; "
-            "reconcile('playbooks/lab-connectivity.yml', "
-            "project_root=Path(sys.argv[1]))"
-        ),
-        str(fixture_project),
-    ]
-
-    with lock_path.open("a", encoding="utf-8") as holder:
-        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        result = subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (fixture_project / ".ansible/cp").is_dir()
+    reconcile(NEEDS_SSH, project_root=fixture_project)
 
 
 def stage_fleet_key(home: Path, state: str) -> None:
@@ -493,88 +377,50 @@ def stage_fleet_key(home: Path, state: str) -> None:
         declared.write_text(f"{key_type} {material} operator@elsewhere\n\n", encoding="utf-8")
 
 
-def run_boundary(
-    tmp_path: Path,
-    *arguments: str,
-    hold_lock: bool = False,
-    fleet_key: str = "absent",
-    extra_environment: dict[str, str] | None = None,
-) -> tuple[subprocess.CompletedProcess[str], Path]:
-    home = tmp_path / "home"
-    (home / ".ansible").mkdir(parents=True)
-    stage_fleet_key(home, fleet_key)
-    fixture_bin = tmp_path / "bin"
-    fixture_bin.mkdir()
-    write_executable(fixture_bin / "uv", RECORDING_UV)
+@pytest.mark.parametrize(
+    ("command", "operation", "playbook", "reads_vault"),
+    [
+        ("inspect.sh", "credentials", "playbooks/validate-credentials.yml", True),
+        ("recover.sh", "proxmox-host-ssh", "playbooks/enroll-proxmox-host-ssh.yml", False),
+    ],
+)
+def test_the_lock_comes_before_reconciliation_and_reconciliation_before_ansible(
+    tmp_path: Path, command: str, operation: str, playbook: str, reads_vault: bool
+) -> None:
+    write_fleet_key(tmp_path)
+    vault_password = tmp_path / ".ansible/vault-pass"
+    vault_password.touch()
+    write_executable(tmp_path / "uv", RECORDING_UV)
     record = tmp_path / "uv-invocations.jsonl"
-
     environment = {
         **os.environ,
-        "HOME": str(home),
-        "PATH": f"{fixture_bin}{os.pathsep}{os.environ['PATH']}",
+        **fake_proxmox_ssh(tmp_path, tmp_path / "proxmox-run"),
+        "ANSIBLE_VAULT_PASSWORD_FILE": "",
+        "HOME": str(tmp_path),
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
         "UV_RECORD": str(record),
-        **(extra_environment or {}),
     }
 
-    def invoke() -> subprocess.CompletedProcess[str]:
+    def run() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-m", "scripts.live_execution", "test", *arguments],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            env=environment,
-            check=False,
-            timeout=60,
+            [REPO_ROOT / command, operation], env=environment, capture_output=True, text=True
         )
 
-    if not hold_lock:
-        return invoke(), record
-
-    lock_path = home / ".ansible" / "homelab-iac-lifecycle.lock"
-    with lock_path.open("a", encoding="utf-8") as holder:
-        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return invoke(), record
-
-
-@pytest.mark.serial
-def test_lock_contention_short_circuits_before_any_reconciliation(
-    tmp_path: Path,
-) -> None:
-    result, record = run_boundary(
-        tmp_path,
-        "exclusive",
-        "site.yml",
-        hold_lock=True,
-    )
-
-    assert result.returncode == 75
-    assert f"pid={os.getpid()} worktree={os.getcwd()}" in result.stderr
+    with (tmp_path / ".ansible/homelab-iac-lifecycle.lock").open("a") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        refused = run()
+    assert refused.returncode == 75
+    assert f"pid={os.getpid()} worktree={os.getcwd()}" in refused.stderr
     assert not record.exists()
 
-
-@pytest.mark.serial
-def test_unsupported_playbook_stops_the_boundary_before_ansible(tmp_path: Path) -> None:
-    result, record = run_boundary(tmp_path, "shared", "playbooks/unsupported.yml")
-
-    assert result.returncode == 2
-    assert "Unsupported live playbook 'playbooks/unsupported.yml'" in result.stderr
-    invoked = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
-    assert not any("ansible-playbook" in arguments for arguments in invoked)
-
-
-@pytest.mark.serial
-def test_reconciliation_precedes_ansible_at_the_live_boundary(tmp_path: Path) -> None:
-    result, record = run_boundary(
-        tmp_path, "shared", "playbooks/validate-credentials.yml"
-    )
-
+    result = run()
     assert result.returncode == 0, result.stdout + result.stderr
-    invoked = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
-    assert "scripts.live_dependencies" in invoked[0]
-    assert "ansible-playbook" in invoked[1]
+    reconciled, played = map(json.loads, record.read_text(encoding="utf-8").splitlines())
+    assert reconciled[0] == ["python", "-m", "scripts.live_dependencies", "--playbook", playbook]
+    assert played[0][:2] == ["ansible-playbook", playbook]
+    assert played[1] == (str(vault_password) if reads_vault else None)
 
 
-@pytest.mark.serial
 @pytest.mark.parametrize(
     ("fleet_key", "condition"),
     [
@@ -586,59 +432,58 @@ def test_reconciliation_precedes_ansible_at_the_live_boundary(tmp_path: Path) ->
     ],
 )
 def test_ssh_operation_requires_a_consistent_fleet_key(
-    tmp_path: Path, fleet_key: str, condition: str
+    fixture_project: Path,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    fleet_key: str,
+    condition: str,
 ) -> None:
-    result, _ = run_boundary(
-        tmp_path, "shared", "playbooks/lab-connectivity.yml", fleet_key=fleet_key
-    )
-    output = result.stdout + result.stderr
+    home = tmp_path / "home"
+    stage_fleet_key(home, fleet_key)
 
     if not condition:
-        assert result.returncode == 0, output
+        reconcile(NEEDS_SSH, project_root=fixture_project)
         return
 
-    assert result.returncode != 0
+    with pytest.raises(DependencyReconciliationError) as failure:
+        reconcile(NEEDS_SSH, project_root=fixture_project)
+    output = "".join([str(failure.value), *capfd.readouterr()])
     assert condition in output
     assert "fleet-key problem" in output
     assert "not a managed-host trust failure" in output
     contradicting = {"is absent": "is inconsistent", "is inconsistent": "is absent"}
     assert contradicting[condition] not in output
     assert "PRIVATE KEY" not in output
-    public_key = tmp_path / "home/.ansible/ssh/proxmox_lxc.pub"
+    public_key = home / ".ansible/ssh/proxmox_lxc.pub"
     if public_key.exists():
         assert public_key.read_text(encoding="utf-8").split()[1] not in output
 
 
-@pytest.mark.serial
-def test_fleet_key_check_never_prompts_for_a_passphrase(tmp_path: Path) -> None:
+def test_fleet_key_check_never_prompts_for_a_passphrase(
+    fixture_project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     """An encrypted key must fail, not reach for an interactive prompt.
 
     Without a controlling tty, ssh-keygen falls back to reading the closed
     stdin and fails anyway, so forcing askpass is what makes a regression to
     an interactive form observable here.
     """
+    stage_fleet_key(tmp_path / "home", "encrypted")
     askpass_log = tmp_path / "askpass.log"
     askpass = tmp_path / "askpass.sh"
-    askpass.write_text(
-        f"#!/bin/bash\necho invoked >> {askpass_log}\necho fixture-passphrase\n",
-        encoding="utf-8",
+    write_executable(
+        askpass, f"#!/bin/bash\necho invoked >> {askpass_log}\necho fixture-passphrase\n"
     )
-    askpass.chmod(0o755)
+    monkeypatch.setenv("SSH_ASKPASS", str(askpass))
+    monkeypatch.setenv("SSH_ASKPASS_REQUIRE", "force")
+    monkeypatch.setenv("DISPLAY", ":0")
 
-    result, _ = run_boundary(
-        tmp_path,
-        "shared",
-        "playbooks/lab-connectivity.yml",
-        fleet_key="encrypted",
-        extra_environment={
-            "SSH_ASKPASS": str(askpass),
-            "SSH_ASKPASS_REQUIRE": "force",
-            "DISPLAY": ":0",
-        },
-    )
-    output = result.stdout + result.stderr
+    with pytest.raises(DependencyReconciliationError) as failure:
+        reconcile(NEEDS_SSH, project_root=fixture_project)
 
-    assert result.returncode != 0, output
-    assert "is inconsistent" in output
+    assert "is inconsistent" in str(failure.value)
     assert not askpass_log.exists(), askpass_log.read_text(encoding="utf-8")
-    assert "fixture-passphrase" not in output
+    assert "fixture-passphrase" not in "".join([str(failure.value), *capfd.readouterr()])
