@@ -34,8 +34,13 @@ def main() -> int:
             f"printf '%s %s\\n' \"$1\" \"$2\" >> '{pct_log}'\n"
             "case \"$1\" in\n"
             "  status)\n"
-            "    [ \"${PCT_TEST_STATUS:-running}\" = absent ] && exit 1\n"
-            "    echo \"status: ${PCT_TEST_STATUS:-running}\"\n"
+            "    case \"$PCT_TEST_STATUS\" in\n"
+            "      absent)\n"
+            "        echo \"Configuration file 'nodes/pve-a/lxc/$2.conf' does not exist\" >&2\n"
+            "        exit 2 ;;\n"
+            "      unreadable) echo 'ipcc_send_rec failed: Connection refused' >&2; exit 111 ;;\n"
+            "    esac\n"
+            "    echo \"status: $PCT_TEST_STATUS\"\n"
             "    ;;\n"
             "  config) echo 'hostname: different-host' ;;\n"
             "  exec) echo 'CHANGED=1' ;;\n"
@@ -87,6 +92,27 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 return 1
+
+        # An unreadable status says nothing about the container. Taken for an
+        # absent one, it would skip the key and still report success.
+        pct_log.write_text("")
+        env["PCT_TEST_STATUS"] = "unreadable"
+        unreadable = subprocess.run(
+            [*ANSIBLE_PLAYBOOK, str(PLAYBOOK)],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        calls = pct_log.read_text().splitlines()
+        if (
+            unreadable.returncode == 0
+            or "ipcc_send_rec failed" not in unreadable.stdout
+            or calls != ["status 4206"]
+        ):
+            print(f"an unreadable status did not stop the bootstrap: {calls}", file=sys.stderr)
+            print(f"{unreadable.stdout}\n{unreadable.stderr}", file=sys.stderr)
+            return 1
 
         pct_log.write_text("")
         env["PCT_TEST_STATUS"] = "running"
