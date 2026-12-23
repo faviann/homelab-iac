@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Regression test: Proxmox trust means the fleet key itself authenticates.
 
-Runs the real ordinary prerequisite playbook with the real ssh client against an
+Runs the real prerequisite playbook with the real ssh client against an
 unprivileged real sshd, so only the credential that actually logs in decides.
-The probe records the Proxmox host-key anchor on first contact, then fails on a
-different key without replacing the anchor.
+Both runs here must refuse. `inspect_command_launcher.py` proves the accepted
+login and the anchor it records, in its connectivity check.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from __future__ import annotations
 import getpass
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -27,80 +26,98 @@ from ansible_test_helper import (
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PLAYBOOK = REPO_ROOT / "playbooks" / "proxmox-host-prerequisites.yml"
-ANSIBLE_PLAYBOOK = ansible_playbook_command(supplies_own_inventory=True)
-UNTRUSTED = "fleet key is not trusted"
+# The planning playbook, whose first import is proxmox-host-prerequisites.yml, so
+# a refusal here also stops planning.
+PLAYBOOK = REPO_ROOT / "playbooks" / "validate-infrastructure.yml"
 
 INVENTORY = """
 all:
   vars:
     proxmox_api_host: 127.0.0.1
+    proxmox_pct_delegate_host: localhost
+    proxmox_ssh_port: {port}
+    proxmox_ssh_user: {user}
+    proxmox_validate_pct: false
   children:
-    proxmox_api:
+    lxcs:
       hosts:
-        proxmox_api_controller:
-          ansible_connection: local
-          ansible_python_interpreter: "{{ ansible_playbook_python }}"
+        guest:
+          proxmox_lxc_overrides: {{vmid: 7401}}
 """
 
 # ssh reads ~/.ssh/config from the passwd home, which a fixture must not touch.
 # This stands in for it: the operator's ssh_config, applied first, so any -F the
 # caller passes still takes precedence as it would over the real file.
 SSH_WRAPPER = """#!/bin/sh
-exec '{ssh}' -F '{operator_config}' "$@"
+exec '{ssh}' -F '{root}/operator_ssh_config' "$@"
 """
+
+# Two ways another key could answer for the fleet key: a named identity, and a
+# connection that identity already opened. The agent below offers it a third way.
+OPERATOR_SSH_CONFIG = """
+Host *
+  IdentityFile {other_key}
+  StrictHostKeyChecking no
+  UserKnownHostsFile /dev/null
+  ControlMaster auto
+  ControlPath {root}/%C
+  ControlPersist 60
+"""
+
+# The Proxmox host double. Any call means a play after the trust check ran.
+PCT = """#!/bin/sh
+touch '{pct_called}'
+"""
+
+
+def write_executable(path: Path, source: str) -> None:
+    path.write_text(source)
+    path.chmod(0o755)
 
 
 def main() -> int:
     if not SSHD.exists():
         print(f"this regression needs a real sshd at {SSHD}", file=sys.stderr)
         return 1
-    real_ssh = shutil.which("ssh")
-    user = getpass.getuser()
 
     # A short root keeps ControlPath sockets under the Unix socket length limit.
     with tempfile.TemporaryDirectory(prefix="pxtrust-", dir="/tmp") as temp_dir:
         root = Path(temp_dir)
         home = root / "home"
-        canonical = write_fleet_key(home)
-        other = write_fleet_key(root / "elsewhere")
-        (root / "inventory.yml").write_text(INVENTORY)
-        operator_config = root / "operator_ssh_config"
-        wrapper_dir = root / "bin"
-        wrapper_dir.mkdir()
-        wrapper = wrapper_dir / "ssh"
-        wrapper.write_text(
-            SSH_WRAPPER.format(ssh=real_ssh, operator_config=operator_config)
+        fleet_key = write_fleet_key(home)
+        other_key = write_fleet_key(root / "elsewhere")
+        fleet_known_hosts = home / ".ansible" / "known_hosts"
+        authorized_keys = root / "authorized_keys"
+        pct_called = root / "pct-called"
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        write_executable(bin_dir / "ssh", SSH_WRAPPER.format(ssh=shutil.which("ssh"), root=root))
+        write_executable(bin_dir / "pct", PCT.format(pct_called=pct_called))
+        (root / "operator_ssh_config").write_text(
+            OPERATOR_SSH_CONFIG.format(other_key=other_key, root=root)
         )
-        wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
-
-        env = os.environ.copy()
-        env["HOME"] = str(home)
-        env["PATH"] = f"{wrapper_dir}:{env['PATH']}"
-        env["HOMELAB_IAC_LIFECYCLE_WRAPPER"] = "1"
-        env["ANSIBLE_INVENTORY"] = str(root / "inventory.yml")
-        env["ANSIBLE_COLLECTIONS_PATH"] = str(root / "empty-collections")
-        env["ANSIBLE_COLLECTIONS_SCAN_SYS_PATH"] = "false"
-        env.pop("SSH_AUTH_SOCK", None)
+        env = {
+            **os.environ,
+            "HOME": str(home),
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "HOMELAB_IAC_LIFECYCLE_WRAPPER": "1",
+            "ANSIBLE_INVENTORY": str(root / "inventory.yml"),
+            "ANSIBLE_COLLECTIONS_PATH": str(root / "empty-collections"),
+            "ANSIBLE_COLLECTIONS_SCAN_SYS_PATH": "false",
+        }
 
         with local_sshd(root) as port:
-            def run_prerequisites(
-                authorized: Path, operator_ssh_config: str
-            ) -> subprocess.CompletedProcess[str]:
-                (root / "authorized_keys").write_text(authorized.with_suffix(".pub").read_text())
-                operator_config.write_text(operator_ssh_config)
-                return subprocess.run(
+            login = f"{getpass.getuser()}@127.0.0.1"
+            (root / "inventory.yml").write_text(
+                INVENTORY.format(port=port, user=getpass.getuser())
+            )
+
+            def refusal_problems() -> list[str]:
+                """Run the playbook and say how it differs from a plain refusal."""
+                result = subprocess.run(
                     [
-                        *ANSIBLE_PLAYBOOK,
-                        str(PLAYBOOK),
-                        "-e",
-                        "prerequisite_target_pattern=proxmox_api",
-                        "-e",
-                        f"proxmox_ssh_port={port}",
-                        "-e",
-                        f"proxmox_ssh_user={user}",
-                        "-e",
-                        "proxmox_validate_pct=false",
+                        "ssh-agent", "sh", "-c", 'ssh-add -q "$0" && exec "$@"', str(other_key),
+                        *ansible_playbook_command(supplies_own_inventory=True), str(PLAYBOOK),
                     ],
                     cwd=REPO_ROOT,
                     capture_output=True,
@@ -108,98 +125,42 @@ def main() -> int:
                     stdin=subprocess.DEVNULL,
                     env=env,
                 )
+                output = f"{result.stdout}\n{result.stderr}"
+                problems = []
+                if result.returncode == 0:
+                    problems.append("the playbook succeeded")
+                for fragment in (
+                    "fleet key is not trusted",
+                    f"{login}:{port}",
+                    "./recover.sh proxmox-host-ssh",
+                    "will not modify authorized_keys",
+                ):
+                    if fragment not in output:
+                        problems.append(f"the refusal does not say {fragment!r}")
+                # Without a terminal, Ansible replaces a prompt with this warning.
+                if "Not waiting for response to prompt" in output:
+                    problems.append("the check asked for a password")
+                if pct_called.exists():
+                    problems.append("a guest's host keys were read through Proxmox")
+                return [*problems, output] if problems else []
 
-            named = run_prerequisites(other, f"Host *\n  IdentityFile {other}\n")
-            if named.returncode == 0 or UNTRUSTED not in named.stdout:
-                print(
-                    "the trust probe accepted an unrelated key that ssh_config "
-                    "named, although the target does not trust the fleet key",
-                    file=sys.stderr,
-                )
-                print(f"{named.stdout}\n{named.stderr}", file=sys.stderr)
-                return 1
-
-            shared_config = (
-                "Host *\n"
-                "  ControlMaster auto\n"
-                f"  ControlPath {root}/%C\n"
-                "  ControlPersist 60\n"
-            )
-            operator_config.write_text(shared_config)
-            master = subprocess.run(
-                [
-                    str(wrapper),
-                    "-i",
-                    str(other),
-                    "-o",
-                    "IdentitiesOnly=yes",
-                    "-o",
-                    "BatchMode=yes",
-                    "-o",
-                    "StrictHostKeyChecking=accept-new",
-                    "-o",
-                    f"UserKnownHostsFile={root}/known_hosts",
-                    "-p",
-                    str(port),
-                    f"{user}@127.0.0.1",
-                    "true",
-                ],
-                capture_output=True,
-                text=True,
-                stdin=subprocess.DEVNULL,
-                env=env,
-            )
-            if master.returncode != 0:
-                print(
-                    f"fixture could not open a shared connection:\n{master.stderr}",
-                    file=sys.stderr,
-                )
-                return 1
-            shared = run_prerequisites(other, shared_config)
-            subprocess.run(
-                [str(wrapper), "-O", "exit", "-p", str(port), f"{user}@127.0.0.1"],
-                capture_output=True,
-                env=env,
-            )
-            if shared.returncode == 0 or UNTRUSTED not in shared.stdout:
-                print(
-                    "the trust probe reused a connection another key "
-                    "authenticated instead of logging in with the fleet key",
-                    file=sys.stderr,
-                )
-                print(f"{shared.stdout}\n{shared.stderr}", file=sys.stderr)
+            authorized_keys.write_text(other_key.with_suffix(".pub").read_text())
+            shared_connection = [str(bin_dir / "ssh"), "-p", str(port), login]
+            subprocess.run([*shared_connection, "true"], check=True, stdin=subprocess.DEVNULL, env=env)
+            problems = refusal_problems()
+            subprocess.run([*shared_connection, "-O", "exit"], capture_output=True, env=env)
+            if problems:
+                print("with only another key trusted:", *problems, sep="\n", file=sys.stderr)
                 return 1
 
-            trusted = run_prerequisites(canonical, "")
-            if trusted.returncode != 0:
-                print(
-                    "the trust probe refused the fleet key although the "
-                    "target trusts it",
-                    file=sys.stderr,
-                )
-                print(f"{trusted.stdout}\n{trusted.stderr}", file=sys.stderr)
-                return 1
-
-            fleet_file = home / ".ansible" / "known_hosts"
-            host_key = " ".join((root / "host_key.pub").read_text().split()[:2])
-            anchor = f"[127.0.0.1]:{port} "
-            if fleet_file.read_text() != f"{anchor}{host_key}\n":
-                print("the probe did not record the Proxmox host-key anchor", file=sys.stderr)
-                return 1
-            changed = f"{anchor}{' '.join(other.with_suffix('.pub').read_text().split()[:2])}\n"
-            fleet_file.write_text(changed)
-            impostor = run_prerequisites(canonical, "")
-            if (
-                impostor.returncode == 0
-                or "./recover.sh proxmox-host-ssh" not in impostor.stdout
-                or fleet_file.read_text() != changed
-            ):
-                print(
-                    "the probe accepted or replaced a Proxmox host key that "
-                    "differs from the anchor",
-                    file=sys.stderr,
-                )
-                print(f"{impostor.stdout}\n{impostor.stderr}", file=sys.stderr)
+            authorized_keys.write_text(fleet_key.with_suffix(".pub").read_text())
+            changed_anchor = f"[127.0.0.1]:{port} {other_key.with_suffix('.pub').read_text()}"
+            fleet_known_hosts.write_text(changed_anchor)
+            problems = refusal_problems()
+            if fleet_known_hosts.read_text() != changed_anchor:
+                problems.append("the anchor was replaced")
+            if problems:
+                print("with a changed Proxmox host key:", *problems, sep="\n", file=sys.stderr)
                 return 1
 
     print(

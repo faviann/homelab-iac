@@ -654,7 +654,7 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
                 env=env,
             )
         output = f"{result.stdout}\n{result.stderr}"
-        fleet = {path.name: path.read_text() for path in fleet_dir.glob("known_hosts.*")}
+        fleet = {path.name: path.read_text() for path in fleet_dir.glob("known_hosts*")}
 
     failures = []
     if result.returncode == 0:
@@ -672,6 +672,9 @@ def assert_connectivity_trusts_only_keys_pinned_through_proxmox() -> None:
         failures.append("an unreadable running guest did not fail before connecting")
     if "SSH unreachable: stopped" not in output or "ssh-" in fleet[f"known_hosts.localhost-{proxmox_port}"]:
         failures.append("a stopped guest failed the pin or kept a stale entry")
+    # The Proxmox double's own key, recorded by the trust probe on first contact.
+    if fleet.get("known_hosts") != f"[127.0.0.1]:{proxmox_port} {other_key}\n":
+        failures.append("the trust probe did not record the Proxmox host-key anchor")
     if failures:
         raise AssertionError(
             "\n".join(failures) + f"\n{output}\nfleet known_hosts:\n{fleet}"
