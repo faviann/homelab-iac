@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -157,7 +158,7 @@ case "$name:$1" in
     for target in "$@"; do
       case "$target" in
         apply|-*) ;;
-        *) printf '#!/bin/sh\nexit 0\n' > "$target"; chmod 755 "$target" ;;
+        *) printf '#!/bin/sh\n%s\nexit 0\n' "${APPLIED_COMMAND:-}" > "$target"; chmod 755 "$target" ;;
       esac
     done
     ;;
@@ -320,6 +321,15 @@ def test_workstation_agent_harness_readiness_contract() -> None:
 
         assert broken.returncode != 0
         assert "opencode missing or not working" in broken.stderr
+
+        # The updater installs every agent tool, so any one missing must run it.
+        shutil.copy(home / ".local/bin/codex", home / ".local/bin/opencode")
+        for tool in AGENT_TOOLS:
+            managed = home / ".local" / "bin" / tool
+            staged = root / tool
+            managed.replace(staged)
+            repaired = _run_setup(root, env | {"APPLIED_COMMAND": f"cp {staged} {managed}"})
+            assert repaired.returncode == 0, repaired.stderr
 
 
 def test_workstation_configuration_freshness_contract() -> None:
