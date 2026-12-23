@@ -235,42 +235,23 @@
       {%-         set _ = owned_problems.append(problem) -%}
       {%-       endif -%}
       {%-     endfor -%}
-      {%-     set preflight_failed = owned_problems | length > 0 -%}
+      {%-     set problems = proxmox_fleet_preflight_problems[:] if owned_problems | length > 0 else [] -%}
+      {%-     if conflict -%}
+      {%-       set _ = problems.append("Observed Proxmox identity conflicts with target '" ~ host ~ "'.") -%}
+      {%-     endif -%}
       {%-     set observation = {
-                'status': 'mismatch' if (preflight_failed or conflict) else 'ok',
-                'type': (
-                  'preflight_failed'
-                  if preflight_failed else (
-                    'identity_conflict'
-                    if conflict else ('match_ok' if matches else 'absent_ok')
-                  )
-                ),
-                'message': (
-                  proxmox_fleet_preflight_problems | join(' ')
-                  if preflight_failed else (
-                    "Observed Proxmox identity conflicts with target '" ~ host ~ "'."
-                    if conflict else (
-                    'VMID and hostname match the common Proxmox observation.'
-                    if matches else 'Container is absent from the common Proxmox observation.'
-                    )
-                  )
-                ),
-                'runtime_state': by_vmid.status | default('unknown') if matches else ('unknown' if conflict else 'absent'),
-                'common_observation': true,
-                'preflight_problems': proxmox_fleet_preflight_problems
+                'status': 'mismatch' if problems | length > 0 else 'ok',
+                'message': problems | join(' '),
+                'runtime_state': by_vmid.status | default('unknown') if matches else ('unknown' if conflict else 'absent')
               } -%}
       {%-     set _ = observations.update({host: observation}) -%}
       {%-   endif -%}
       {%- endfor -%}
       {{ observations }}
 
-- name: Publish fleet preflight facts to targeted planners
+- name: Publish fleet preflight observations to targeted planners
   ansible.builtin.add_host:
     name: "{{ item }}"
-    proxmox_fleet_preflight_complete: true
-    proxmox_fleet_preflight_problems: "{{ proxmox_fleet_preflight_problems }}"
-    proxmox_fleet_common_observation: "{{ proxmox_fleet_common_observation }}"
-    proxmox_fleet_target_observations: "{{ proxmox_fleet_target_observations }}"
     lxc_validation_results: "{{ proxmox_fleet_target_observations }}"
   loop: "{{ proxmox_fleet_target_hosts }}"
   changed_when: false

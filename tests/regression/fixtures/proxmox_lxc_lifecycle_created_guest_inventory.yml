@@ -35,9 +35,9 @@ all:
         # The lxc-info double answers the first address query empty.
         proxmox_lifecycle_guest_address_retries: 2
         proxmox_lifecycle_guest_address_delay: 0
-        proxmox_lifecycle_policy:
-          strict_validation: false
-        proxmox_fleet_preflight_enabled: false
+        lxc_validation_results:
+          created_guest: {status: ok, runtime_state: absent}
+          created_guest_without_address: {status: ok, runtime_state: absent}
       hosts:
         created_guest:
           ansible_host: created-guest.invalid

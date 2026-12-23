@@ -1,8 +1,7 @@
 ---
-# Compatibility composition for direct role callers. The production facade
-# invokes these internal modules in separate plays so target-local compilation
-# and semantic planning can use independent scheduling without weakening the
-# targeted-set planning barrier.
+# The whole planning half in one entry, for standalone validation. A lifecycle
+# run invokes the same modules in separate plays, so that target-local
+# compilation and semantic planning can use independent scheduling.
 
 - name: Initialize lifecycle planning
   ansible.builtin.include_tasks: initialize_planning.yml

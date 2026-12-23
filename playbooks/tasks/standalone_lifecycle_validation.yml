@@ -7,7 +7,6 @@
         tasks_from: plan
       vars:
         proxmox_lifecycle_intent: validate_only
-        proxmox_lifecycle_collect_all_planning_problems: true
   rescue:
     - name: Record this target's planning problem
       ansible.builtin.set_fact:

@@ -25,8 +25,6 @@
       ansible.builtin.assert:
         that:
           - lxc_lifecycle_result.observations.before.runtime_state == 'stopped'
-          - proxmox_fleet_target_observations[inventory_hostname].common_observation | bool
-          - proxmox_fleet_common_observation | length == 3
       when: fleet_expected_status is not defined
 
     # Structured ownership, not message text, decides which target a problem
@@ -52,7 +50,7 @@
       when: hostvars[item].fleet_expected_owned_problem is defined
       run_once: true
 
-    - name: Assert an otherwise valid planner was blocked by its causative peer
+    - name: Assert the result names its cause
       ansible.builtin.assert:
         that:
           - fleet_expected_status_fragment in lxc_lifecycle_result.outcome.reason

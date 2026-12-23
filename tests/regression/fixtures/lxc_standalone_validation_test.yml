@@ -1,4 +1,29 @@
 ---
+# The aggregate run's untargeted problems fail every target, so only a run of
+# this target alone shows that its own conflict is enough to fail validation.
+- name: Refuse a lone target whose VMID Proxmox holds under another name
+  hosts: observed_conflict
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Validate the conflicting target
+      block:
+        - name: Run the production standalone validation seam
+          ansible.builtin.include_tasks:
+            file: &standalone_validation "{{ inventory_dir }}/../../../playbooks/tasks/standalone_lifecycle_validation.yml"
+
+        - name: Reject a passing validation
+          ansible.builtin.fail:
+            msg: Standalone validation passed the conflicting target alone
+      rescue:
+        - name: Assert validation failed because of the conflict
+          ansible.builtin.assert:
+            that:
+              - >-
+                "Observed Proxmox identity conflicts with target 'observed_conflict'."
+                in ansible_failed_result.msg
+            fail_msg: "{{ ansible_failed_result.msg }}"
+
 - name: Exercise standalone aggregate lifecycle validation
   hosts: lxcs
   connection: local
@@ -11,15 +36,4 @@
   tasks:
     - name: Run the production standalone validation seam
       ansible.builtin.include_tasks:
-        file: >-
-          {{
-            [
-              inventory_dir,
-              '..',
-              '..',
-              '..',
-              'playbooks',
-              'tasks',
-              'standalone_lifecycle_validation.yml'
-            ] | path_join
-          }}
+        file: *standalone_validation

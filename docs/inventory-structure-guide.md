@@ -197,7 +197,7 @@ Fleet preflight validates identities before per-LXC lifecycle planning to preven
 1. VMID and hostname reservations — compares every targeted compiled identity with all managed
    inventory LXCs, including untargeted and currently absent reservations
 2. Proxmox state comparison — derives every targeted LXC observation from one common Proxmox query
-3. Strict name matching — container names must match exactly
+3. Strict name matching — container names must match exactly, with no FQDN normalization
 
 **Conflict types detected:**
 - Inventory reservation conflict: a targeted VMID or hostname is also reserved by another managed LXC
@@ -205,15 +205,8 @@ Fleet preflight validates identities before per-LXC lifecycle planning to preven
 - Name match, ID mismatch: Container name exists with different VMID
 - Cross-mismatch: Both exist but point to different containers
 
-An inventory reservation conflict involving a target blocks that targeted lifecycle run even when the
-other reservation is untargeted or currently absent. Standalone validation reports all detected
-preflight and target-planning problems before exiting nonzero.
-
-For mismatches between a reservation and the common Proxmox observation,
-`proxmox_validation_strict` controls whether planning fails immediately or publishes a semantic
-validation-failed result without lifecycle actions:
-
-```yaml
-proxmox_validation_strict: false  # Default: report the target as validation_failed
-proxmox_validation_strict: true   # Fail target planning immediately
-```
+Any of these conflicts on a target fails that target's planning, and one failed target blocks actions
+on every targeted LXC. For an inventory reservation conflict, this holds even when the other
+reservation is untargeted or currently absent. No setting relaxes this. `./inspect.sh plan` refuses
+every conflict that `./run.sh` refuses, and reports every detected preflight and target-planning
+problem before it exits nonzero.

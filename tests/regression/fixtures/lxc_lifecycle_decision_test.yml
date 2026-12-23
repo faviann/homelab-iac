@@ -22,17 +22,6 @@
         net0: name=eth0,bridge=vmbr0,ip=dhcp
       start_on_create: true
       pubkey: ssh-ed25519 AAAACONTRACT lifecycle@test
-    lxc_validation_results: >-
-      {{
-        {
-          inventory_hostname: {
-            'status': lifecycle_validation_status | default('ok'),
-            'type': 'absent_ok' if lifecycle_runtime_state == 'absent' else 'match_ok',
-            'message': lifecycle_validation_message | default('VMID and name match Proxmox state'),
-            'runtime_state': lifecycle_runtime_state
-          }
-        }
-      }}
   pre_tasks:
     - name: Validate the isolated observable-state directory
       ansible.builtin.assert:
