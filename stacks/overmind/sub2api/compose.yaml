@@ -10,7 +10,7 @@ x-prereq-dirs:
 
 services:
   sub2api:
-    image: weishaw/sub2api:0.2.30@sha256:30bd0f830d902f7474563c6b20cf610f2bd36a517a6ab33dba58dd248b070ddf
+    image: weishaw/sub2api:0.2.32@sha256:5d83d9cb6393b9c1139b73727cae542f5ee3b9a91133022c2a9d7297e257b426
     container_name: sub2api
     restart: unless-stopped
     security_opt:
