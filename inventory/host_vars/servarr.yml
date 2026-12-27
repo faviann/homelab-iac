@@ -36,6 +36,10 @@ lxc_docker_env_stack_vars:
   komf:
     komga_user: "{{ vault_servarr_komf_komga_user }}"
     komga_password: "{{ vault_servarr_komf_komga_password }}"
+  epic-free-games:
+    email: "{{ vault_servarr_epic_free_games_email }}"
+    discord_user_id: "{{ vault_servarr_epic_free_games_discord_user_id }}"
+    discord_webhook_url: "{{ vault_dockhand_discord_webhook_url }}"
 
 # This host mounts only its own /ephemeral folder, at the same path.
 proxmox_lxc_bind_mounts_overrides:
