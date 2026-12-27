@@ -1,0 +1,25 @@
+---
+x-prereq-dirs:
+  - ./appdata/config
+
+services:
+  epic-free-games:
+    image: ghcr.io/claabs/epicgames-freegames-node:latest@sha256:0794a3f541f5a7ba1dca36546601d1fcefa818c22e16a801b990f4fd7d0fd96f
+    container_name: epic-free-games
+    restart: unless-stopped
+    init: true
+    ipc: host
+    mem_limit: 2g
+    environment:
+      TZ: ${TZ}
+      EMAIL: ${EMAIL}
+      BASE_URL: https://${PUBLIC_FQDN}
+      DISCORD_WEBHOOK: ${DISCORD_WEBHOOK}
+      DISCORD_MENTIONED_USERS: ${DISCORD_MENTIONED_USERS}
+    volumes:
+      - ./appdata/config:/usr/app/config
+    ports:
+      - 3000:3000
+    labels:
+      traefik.enable: true
+      traefik.http.routers.epic-free-games.middlewares: protected-edge-auth@file
