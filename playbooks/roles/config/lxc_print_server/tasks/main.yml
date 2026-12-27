@@ -1,0 +1,59 @@
+---
+# Shares one network printer with the LAN over IPP and AirPrint.
+
+# The recommended cups-browsed is left out: it listens to the whole network for
+# other print servers, and sharing a printer does not need it.
+- name: Install CUPS, AirPrint discovery, and the printer drivers
+  ansible.builtin.apt:
+    name:
+      - cups
+      - avahi-daemon
+      - foomatic-db-compressed-ppds
+    install_recommends: false
+    state: present
+
+- name: Read the CUPS sharing settings
+  ansible.builtin.command: cupsctl
+  register: _print_server_settings
+  changed_when: false
+
+# Only when needed, because each call rewrites cupsd.conf and reloads CUPS.
+- name: Accept print jobs from every network
+  ansible.builtin.command: cupsctl --share-printers --remote-any
+  when: "'_remote_any=1' not in _print_server_settings.stdout | default('')
+    or '_share_printers=1' not in _print_server_settings.stdout | default('')"
+  changed_when: true
+
+# lpadmin restarts the job that is printing, which prints it twice, so a queue
+# with jobs keeps its settings until a later run. lpstat fails when the queue
+# does not exist yet.
+- name: List the jobs waiting in the printer queue
+  ansible.builtin.command:
+    argv:
+      - lpstat
+      - -o
+      - "{{ print_server_printer.queue }}"
+  register: _print_server_jobs
+  changed_when: false
+  failed_when: false
+
+# lpadmin does not say whether it changed anything.
+- name: Configure the printer queue
+  ansible.builtin.command:
+    argv:
+      - lpadmin
+      - -p
+      - "{{ print_server_printer.queue }}"
+      - -E
+      - -v
+      - "{{ print_server_printer.uri }}"
+      - -m
+      - "{{ print_server_printer.driver }}"
+      - -D
+      - "{{ print_server_printer.description }}"
+      - -L
+      - "{{ print_server_printer.location }}"
+      - -o
+      - printer-is-shared=true
+  changed_when: false
+  when: _print_server_jobs.stdout | default('') | length == 0

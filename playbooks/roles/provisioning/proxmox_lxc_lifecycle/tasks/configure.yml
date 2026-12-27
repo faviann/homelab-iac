@@ -142,6 +142,11 @@
         name: config/lxc_bootstrap_node
       when: bootstrap_node_enabled | default(false)
 
+    - name: Configure print server
+      ansible.builtin.include_role:
+        name: config/lxc_print_server
+      when: print_server_enabled | default(false)
+
     - name: Flush handlers after guest configuration
       ansible.builtin.meta: flush_handlers
 
