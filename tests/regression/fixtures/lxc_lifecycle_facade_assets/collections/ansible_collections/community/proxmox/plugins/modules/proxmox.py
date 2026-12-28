@@ -54,6 +54,10 @@ if (module.params["state"] == "started" or REAL_ROLES) and not module.check_mode
     state_dir = Path(os.environ["LIFECYCLE_TEST_STATE_DIR"])
     vmid = module.params["vmid"]
     if module.params["state"] == "started":
+        unlisted = state_dir / f"{vmid}.unlisted"
+        if unlisted.exists():
+            unlisted.unlink()
+            module.fail_json(msg="An error occurred: 'name'")
         event = "container_transition"
         (state_dir / f"{vmid}.state").write_text("running", encoding="utf-8")
     else:

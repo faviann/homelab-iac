@@ -6,11 +6,17 @@
     proxmox_lxc_provision_start_allowed: false
   when: proxmox_lxc_lifecycle_plan.container_transition in ['provision', 'start']
 
+# Proxmox can list a new LXC without its name for a moment, and the module then
+# fails with "An error occurred: 'name'".
 - name: Start a container transition that requires a running guest
   community.proxmox.proxmox:
     node: "{{ proxmox_lxc_contract.api_spec.node }}"
     vmid: "{{ proxmox_lxc_contract.api_spec.vmid }}"
     state: started
+  register: proxmox_lifecycle_start
+  until: proxmox_lifecycle_start is succeeded
+  retries: 5
+  delay: 3
   delegate_to: "{{ proxmox_api_delegate_host }}"
   become: false
   no_log: true
