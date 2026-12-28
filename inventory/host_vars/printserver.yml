@@ -1,0 +1,31 @@
+---
+# Host-specific configuration for the print server
+# Inherits from: tier_tiny
+
+# Computers have the server's address saved, and the router assigns it by MAC.
+lxc_hwaddr: "EA:12:0B:CD:F7:26"
+# The untagged LAN, where the printer is, publishes names under .lan.
+ansible_host: printserver.lan
+
+print_server_enabled: true
+print_server_printer:
+  # Computers have the queue name saved too.
+  queue: HP_LaserJet_4000_Series
+  uri: socket://10.0.0.3
+  driver: foomatic-db-compressed-ppds:0/ppd/foomatic-ppd/HP-LaserJet_4000-pxlmono.ppd
+  description: HP LaserJet 4000 Series
+  location: Bureau
+
+# A print server needs none of the fleet's data.
+proxmox_default_bind_mounts: {}
+proxmox_default_host_directories: []
+
+proxmox_lxc_overrides:
+  vmid: 316
+  hostname: printserver
+  description: "CUPS print server for the HP LaserJet 4000, managed via Ansible"
+  netif:
+    net0: "name=eth0,bridge=vmbr2,firewall=0,ip=dhcp,type=veth"
+  tags:
+    - ansible
+    - print-server
