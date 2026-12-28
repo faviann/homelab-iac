@@ -65,6 +65,8 @@ def main() -> int:
             (state_dir / f"{vmid}.events").write_text("", encoding="utf-8")
             (state_dir / f"{vmid}.conf").write_text("", encoding="utf-8")
         (state_dir / f"{ADDRESSED}.address").write_text("127.0.0.1\n", encoding="utf-8")
+        # Fails the first start, as Proxmox does until it lists a new LXC's name.
+        (state_dir / f"{ADDRESSED}.unlisted").touch()
 
         env = os.environ.copy()
         env["HOME"] = str(home)
