@@ -1,7 +1,7 @@
 ---
 services:
   traefik-docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy
+    image: tecnativa/docker-socket-proxy:3.4@sha256:4b1720d61e834edd1045a6ea10ed1695d86a61b9e84ea4a4fd07069298cc8fd2
     container_name: traefik-docker-socket-proxy
     restart: unless-stopped
     security_opt:
@@ -17,7 +17,7 @@ services:
     networks:
       - traefik
   traefik:
-    image: docker.io/library/traefik:v3.6
+    image: docker.io/library/traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     container_name: traefik
     restart: unless-stopped
     depends_on:
@@ -45,7 +45,7 @@ services:
       - CF_DNS_API_TOKEN=${CF_DNS_API_TOKEN}
       - LOBU_CRAWLER_01_SESSION_VIEW_BASIC=${LOBU_CRAWLER_01_SESSION_VIEW_BASIC}
   redis:
-    image: docker.io/library/redis:8.10.2-alpine
+    image: docker.io/library/redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     container_name: redis
     restart: unless-stopped
     ports:
