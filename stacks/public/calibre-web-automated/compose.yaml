@@ -1,7 +1,6 @@
 ---
 x-prereq-dirs:
   - ./appdata/config
-  - /ephemeral/calibre-web-automated/ingest
 
 services:
   calibre-web-automated:
@@ -20,7 +19,9 @@ services:
       CWA_PORT_OVERRIDE: ${CWA_PORT_OVERRIDE}
     volumes:
       - ./appdata/config:/config
-      - /ephemeral/calibre-web-automated/ingest:/cwa-book-ingest
+      # LazyLibrarian on servarr copies finished books here (its Calibre Books
+      # Auto Add Directory setting). CWA deletes each file once imported.
+      - /data/media/_ingest/books:/cwa-book-ingest
       - /data/media/books:/calibre-library
     ports:
       - "8083:8083"
