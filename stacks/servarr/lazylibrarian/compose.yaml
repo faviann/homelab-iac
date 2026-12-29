@@ -4,7 +4,7 @@ x-prereq-dirs:
 
 services:
   lazylibrarian:
-    image: lscr.io/linuxserver/lazylibrarian:latest@sha256:23104eff2c96a0aff013f84e8ea81f7774b1a666919f3ed3f9a5cd476a74fc76
+    image: lscr.io/linuxserver/lazylibrarian:latest@sha256:2ed28c5f89e354f48475479e8bb0e48eb51a29d2494b669cc367debcd84684f5
     container_name: lazylibrarian
     restart: unless-stopped
     environment:
