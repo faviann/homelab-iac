@@ -410,6 +410,16 @@ BlueprintDumper.add_representer(FindRef, _represent_find)
 BlueprintDumper.add_representer(KeyOfRef, _represent_keyof)
 
 
+class BlueprintLoader(yaml.SafeLoader):
+    pass
+
+
+# Flow exports link their entries with !KeyOf since Authentik 2026.11.
+BlueprintLoader.add_constructor(
+    "!KeyOf", lambda loader, node: KeyOfRef(loader.construct_scalar(node))
+)
+
+
 class AuthentikHTTPError(RuntimeError):
     def __init__(self, message: str, status: int):
         super().__init__(message)
@@ -631,7 +641,7 @@ def flow_slug_set(state: dict[str, Any]) -> list[str]:
 
 
 def normalize_flow_blueprint(slug: str, content: str) -> dict[str, Any]:
-    blueprint = yaml.safe_load(content)
+    blueprint = yaml.load(content, Loader=BlueprintLoader)
     metadata = blueprint.get("metadata") or {}
     labels = dict(metadata.get("labels") or {})
     labels["blueprints.goauthentik.io/instantiate"] = "false"
