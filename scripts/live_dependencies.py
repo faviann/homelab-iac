@@ -45,15 +45,15 @@ class DependencyReconciliationError(Exception):
     """A consumed dependency could not be established at its declared version."""
 
 
-def _declared_versions(path: Path, key: str) -> dict[str, str]:
+def _declared_pins(path: Path, key: str) -> dict[str, dict[str, str]]:
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError:
         return {}
     return {
-        str(entry["name"]): str(entry["version"])
+        entry["name"]: entry
         for entry in document.get(key) or []
-        if isinstance(entry, dict) and "name" in entry and "version" in entry
+        if isinstance(entry, dict) and {"name", "version", "source"} <= entry.keys()
     }
 
 
@@ -80,16 +80,20 @@ def _installed_role_version(install_path: Path, name: str) -> str | None:
     return None if version is None else str(version)
 
 
-def _declared_version(
-    declared: dict[str, str], requirements: Path, consumer: str, kind: str, name: str
-) -> str:
-    version = declared.get(name)
-    if version is None:
+def _declared_pin(
+    declared: dict[str, dict[str, str]],
+    requirements: Path,
+    consumer: str,
+    kind: str,
+    name: str,
+) -> dict[str, str]:
+    pin = declared.get(name)
+    if pin is None:
         raise DependencyReconciliationError(
             f"{consumer} consumes Ansible {kind} {name}, "
             f"which {requirements} does not pin."
         )
-    return version
+    return pin
 
 
 def _run_galaxy(
@@ -114,11 +118,10 @@ def _reconcile_collections(
         return
     requirements = project_root / COLLECTION_REQUIREMENTS
     install_path = project_root / COLLECTIONS_PATH
-    declared = _declared_versions(requirements, "collections")
+    declared = _declared_pins(requirements, "collections")
     for name in names:
-        version = _declared_version(
-            declared, requirements, consumer, "collection", name
-        )
+        pin = _declared_pin(declared, requirements, consumer, "collection", name)
+        version = pin["version"]
         if _installed_collection_version(install_path, name) == version:
             continue
         _run_galaxy(
@@ -128,7 +131,9 @@ def _reconcile_collections(
             [
                 "collection",
                 "install",
-                f"{name}:{version}",
+                pin["source"],
+                # Resolving dependencies would contact Galaxy, so each one needs its own pin.
+                "--no-deps",
                 "-p",
                 str(install_path),
                 "--force",
@@ -150,21 +155,30 @@ def _reconcile_roles(
         return
     requirements = project_root / ROLE_REQUIREMENTS
     install_path = project_root / ROLES_PATH
-    declared = _declared_versions(requirements, "roles")
+    declared = _declared_pins(requirements, "roles")
     for name in names:
-        version = _declared_version(declared, requirements, consumer, "role", name)
-        if _installed_role_version(install_path, name) == version:
+        pin = _declared_pin(declared, requirements, consumer, "role", name)
+        # A role's install record holds the commit it was installed from, not its version.
+        commit = pin["source"].rpartition(",")[2]
+        if _installed_role_version(install_path, name) == commit:
             continue
         _run_galaxy(
             project_root,
             consumer,
-            f"Ansible role {name} {version}",
-            ["role", "install", "--force", f"{name},{version}", "-p", str(install_path)],
+            f"Ansible role {name} {pin['version']}",
+            [
+                "role",
+                "install",
+                f"{pin['source']},{name}",
+                "-p",
+                str(install_path),
+                "--force",
+            ],
         )
         installed = _installed_role_version(install_path, name)
-        if installed != version:
+        if installed != commit:
             raise DependencyReconciliationError(
-                f"{consumer} consumes Ansible role {name} {version}, "
+                f"{consumer} consumes Ansible role {name} {commit}, "
                 f"but {install_path} holds {installed or 'no install record'} "
                 "after reconciliation."
             )
@@ -278,7 +292,7 @@ def reconcile(operation: LiveOperation, *, project_root: Path = PROJECT_ROOT) ->
 
 
 def reconcile_declared_collections(*, project_root: Path = PROJECT_ROOT) -> None:
-    declared = _declared_versions(project_root / COLLECTION_REQUIREMENTS, "collections")
+    declared = _declared_pins(project_root / COLLECTION_REQUIREMENTS, "collections")
     with _dependency_lock(project_root):
         _reconcile_collections(project_root, "Validation", tuple(declared))
 

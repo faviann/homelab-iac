@@ -33,8 +33,9 @@ NEEDS_COLLECTION = LiveOperation("fixture.yml", "shared", collections=("communit
 NEEDS_ROLE = LiveOperation("fixture.yml", "shared", roles=("geerlingguy.docker",))
 NEEDS_SSH = LiveOperation("fixture.yml", "shared", uses_ssh=True)
 
-# Stands in for `uv run --locked ansible-galaxy`. GALAXY_INSTALLS_VERSION lets a
-# test stage an installer that reports success while leaving the wrong version.
+# Stands in for `uv run --locked ansible-galaxy`, given the sources `pins` declares.
+# GALAXY_INSTALLS_VERSION lets a test stage an installer that reports success while
+# leaving the wrong version.
 FAKE_UV = """#!/usr/bin/env python3
 import json
 import os
@@ -51,7 +52,8 @@ if os.environ.get("GALAXY_EXIT"):
 install_path = Path(arguments[arguments.index("-p") + 1])
 spec = next(argument for argument in arguments[2:] if not argument.startswith("-"))
 if arguments[0] == "collection":
-    name, version = spec.split(":")
+    assert "--no-deps" in arguments, "resolving dependencies contacts Galaxy"
+    name, version = spec.split(",")[0].split("/")[-2:]
     version = os.environ.get("GALAXY_INSTALLS_VERSION", version)
     namespace, collection = name.split(".", 1)
     manifest = install_path / "ansible_collections" / namespace / collection
@@ -60,7 +62,7 @@ if arguments[0] == "collection":
         json.dumps({"collection_info": {"version": version}}), encoding="utf-8"
     )
 else:
-    name, declared = spec.split(",")
+    _, declared, name = spec.split(",")
     version = os.environ.get("GALAXY_INSTALLS_VERSION", declared)
     meta = install_path / name / "meta"
     meta.mkdir(parents=True, exist_ok=True)
@@ -108,15 +110,24 @@ def fixture_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return project_root
 
 
+def pins(versions: dict[str, str]) -> list[dict[str, str]]:
+    return [
+        {
+            "name": name,
+            "version": version,
+            "source": f"git+https://git.invalid/{name}/{version},commit-of-{version}",
+        }
+        for name, version in versions.items()
+    ]
+
+
 def declare(project_root: Path, collections: dict[str, str], roles: dict[str, str]) -> None:
     (project_root / "collections" / "requirements.yml").write_text(
-        yaml.safe_dump(
-            {"collections": [{"name": name, "version": v} for name, v in collections.items()]}
-        ),
+        yaml.safe_dump({"collections": pins(collections)}),
         encoding="utf-8",
     )
     (project_root / "requirements" / "roles.yml").write_text(
-        yaml.safe_dump({"roles": [{"name": name, "version": v} for name, v in roles.items()]}),
+        yaml.safe_dump({"roles": pins(roles)}),
         encoding="utf-8",
     )
 
@@ -158,9 +169,9 @@ def galaxy_installed() -> list[str]:
     log = Path(os.environ["GALAXY_LOG"])
     if not log.exists():
         return []
-    # "collection install name:version ..." or "role install --force name,version ..."
-    calls = [line.replace("--force ", "").split() for line in log.read_text().splitlines()]
-    return [f"{kind} {spec}" for kind, _, spec, *_ in calls]
+    # "<kind> install git+https://git.invalid/<name>/<version>,<commit> ..."
+    calls = [line.split() for line in log.read_text().splitlines()]
+    return [f"{kind} {spec.split('/')[3]}" for kind, _, spec, *_ in calls]
 
 
 def test_every_row_names_a_playbook_and_exactly_pinned_dependencies() -> None:
@@ -175,13 +186,13 @@ def test_every_row_names_a_playbook_and_exactly_pinned_dependencies() -> None:
 
 
 CONFIGURE = [
-    "collection ansible.posix:1.0.0",
-    "collection community.docker:1.0.0",
-    "collection community.library_inventory_filtering_v1:1.0.0",
-    "collection community.proxmox:1.0.0",
-    "role geerlingguy.docker,1.0.0",
+    "collection ansible.posix",
+    "collection community.docker",
+    "collection community.library_inventory_filtering_v1",
+    "collection community.proxmox",
+    "role geerlingguy.docker",
 ]
-PLAN = ["collection community.proxmox:1.0.0"]
+PLAN = ["collection community.proxmox"]
 
 
 @pytest.mark.parametrize(
@@ -207,7 +218,7 @@ def test_each_operation_reconciles_what_its_playbook_consumes_and_no_more(
     declare(
         fixture_project,
         {
-            **{spec.split()[1].split(":")[0]: "1.0.0" for spec in CONFIGURE[:-1]},
+            **{spec.split()[1]: "1.0.0" for spec in CONFIGURE[:-1]},
             "community.crypto": "1.0.0",
         },
         {"geerlingguy.docker": "1.0.0", "example.unused": "1.0.0"},
@@ -319,7 +330,7 @@ def test_consumed_external_role_is_reconciled_and_verified(
 
     reconcile(NEEDS_ROLE, project_root=fixture_project)
 
-    assert installed_role(fixture_project, "geerlingguy.docker") == "7.9.0"
+    assert installed_role(fixture_project, "geerlingguy.docker") == "commit-of-7.9.0"
 
 
 def test_ssh_operation_creates_the_control_path_parent_without_the_dependency_lock(

@@ -44,6 +44,7 @@ def run_playbook(
 
 
 EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
+COMMIT_SOURCE = re.compile(r"git\+https://github\.com/[^,]+,[0-9a-f]{40}")
 
 
 def test_dependency_manifests_pin_exact_versions() -> None:
@@ -63,6 +64,7 @@ def test_dependency_manifests_pin_exact_versions() -> None:
         assert entries, manifest
         for entry in entries:
             assert EXACT_VERSION.fullmatch(str(entry["version"])), (manifest, entry)
+            assert COMMIT_SOURCE.fullmatch(entry["source"]), (manifest, entry)
 
 
 def test_a_lifecycle_run_without_the_wrapper_marker_stops_before_any_other_task() -> None:

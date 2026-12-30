@@ -1,7 +1,9 @@
 ---
 # External Ansible roles required for this project
-# Live commands install the roles they consume (scripts/live_dependencies.py).
+# Live commands install the roles they consume (scripts/live_dependencies.py)
+# from `source`, which ends in the commit tagged as `version`. Change both together.
 
 roles:
   - name: geerlingguy.docker
     version: 8.0.0
+    source: git+https://github.com/geerlingguy/ansible-role-docker,1d3968dbf0df48515ffda0f6561cbd25206f502a
