@@ -1,12 +1,19 @@
 ---
+# scripts/live_dependencies.py installs each collection from `source`, which ends in
+# the commit its publisher tagged as `version`. Change both together.
 collections:
   - name: ansible.posix
     version: "2.2.2"
+    source: git+https://github.com/ansible-collections/ansible.posix,e98d9a0756458be1ac710988498000973889075c
   - name: community.proxmox
     version: "2.1.0"
+    source: git+https://github.com/ansible-collections/community.proxmox,db51fb20d0188635f8a411e28acbdf87d08d0def
   - name: community.crypto
     version: "3.5.0"
+    source: git+https://github.com/ansible-collections/community.crypto,fce4f220c3b54d5c6eb9c94ef74fc25ae3f5fb91
   - name: community.docker
     version: "5.4.0"
+    source: git+https://github.com/ansible-collections/community.docker,6be1a09bebd60cb5d07e4f4753b2f393e44fe0e2
   - name: community.library_inventory_filtering_v1
     version: "1.1.5"
+    source: git+https://github.com/ansible-collections/community.library_inventory_filtering,5f70dd8678885157cb186e8b64382a30cab3e12f

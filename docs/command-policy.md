@@ -122,7 +122,7 @@ wrapper usage errors name the command and point to `--help`.
 
 The no-argument `./validate.sh`, `lint`, and `tests` first install every
 collection pinned in `collections/requirements.yml` that is not already at its
-pin. When that fails, for example because Galaxy is unreachable, the command
+pin. When that fails, for example because GitHub is unreachable, the command
 exits `1` with the reconciliation error before any gate starts.
 
 The stable interface is the documented names, operations, options, exit

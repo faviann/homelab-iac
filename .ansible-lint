@@ -1,6 +1,9 @@
 ---
 # Repo-wide lint gate: `./validate.sh lint` must exit 0.
 profile: production
+# validate.sh has already installed the pinned collections, and `source` in
+# collections/requirements.yml is a git commit that ansible-lint cannot install.
+offline: true
 warn_list:
   - experimental
 skip_list:

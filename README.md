@@ -98,7 +98,8 @@ Python dependencies are declared in `pyproject.toml` and locked in `uv.lock`.
 Commands reconcile the environment through `uv run --locked`; `./setup.sh sync` does it ahead of time.
 
 Collections are pinned in `collections/requirements.yml` and external roles in
-`requirements/roles.yml`. Each live command reconciles the subset it consumes
+`requirements/roles.yml`, each by commit in its publisher's GitHub repository.
+Ansible Galaxy is never contacted. Each live command reconciles the subset it consumes
 before Ansible starts, so `./run.sh provision` never waits on the Docker role
 and `./inspect.sh credentials` never waits on a collection at all. That holds
 because `scripts/live_operations.py` records what each playbook reaches; nothing
