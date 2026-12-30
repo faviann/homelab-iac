@@ -4,7 +4,7 @@ x-prereq-dirs:
 
 services:
   mcp-auth-proxy:
-    image: ghcr.io/sigbit/mcp-auth-proxy:v2.10.6@sha256:7ac262c534e1a85638446703795a600a60914f7310f027e945a60a30a21f3764
+    image: ghcr.io/sigbit/mcp-auth-proxy:v2.11.5@sha256:33106c0182f89018e595d4ce7067885f42e7fa70886c280a72aa3b593f55cf7d
     restart: unless-stopped
     network_mode: host
     env_file:
