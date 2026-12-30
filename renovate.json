@@ -52,7 +52,7 @@
       "automerge": false
     },
     {
-      "description": "artifact-server waits for a person: upstream claims no upgrade compatibility yet, and the Authentik iss mapping depends on v0.1.2's issuer check (docs/artifact-server.md)",
+      "description": "artifact-server waits for a person: upstream claims no upgrade compatibility yet, so sign in with a browser after each upgrade",
       "matchPackageNames": ["ghcr.io/plannotator/artifact-server"],
       "automerge": false
     },
