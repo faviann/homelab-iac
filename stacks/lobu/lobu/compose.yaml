@@ -37,6 +37,8 @@ services:
       # requests as an opaque MCP error when this does not match what the
       # client actually sees, so it must equal the public Traefik hostname.
       PUBLIC_GATEWAY_URL: ${LOBU_PUBLIC_GATEWAY_URL:?Set LOBU_PUBLIC_GATEWAY_URL in .env}
+      # Upstream sends an anonymous daily usage ping unless this is "0".
+      LOBU_TELEMETRY: "0"
       # AUTH_COOKIE_DOMAIN intentionally unset: keeps orgs on paths under one
       # hostname, so no wildcard DNS or extra certificate is needed.
       #
