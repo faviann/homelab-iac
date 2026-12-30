@@ -6,7 +6,7 @@
 # loop. A start or restart runs immediately.
 services:
   renovate:
-    image: ghcr.io/renovatebot/renovate:44.264.1@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
+    image: ghcr.io/renovatebot/renovate:45.57.3@sha256:d45927a3c39596a607d78a758bbf3aaa65689d1e7f9da6dd7782e3361c320cf9
     container_name: renovate
     restart: unless-stopped
     command: ["bash", "-c", "while :; do renovate; sleep 6h; done"]
