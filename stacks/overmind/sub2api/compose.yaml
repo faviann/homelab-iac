@@ -10,7 +10,7 @@ x-prereq-dirs:
 
 services:
   sub2api:
-    image: weishaw/sub2api:0.2.30@sha256:30bd0f830d902f7474563c6b20cf610f2bd36a517a6ab33dba58dd248b070ddf
+    image: weishaw/sub2api:0.2.33@sha256:0392930b475559b335a61447f6bdfccbf802c30daa506393a7e9ec8ae3db9569
     container_name: sub2api
     restart: unless-stopped
     security_opt:
@@ -45,7 +45,7 @@ services:
         condition: service_healthy
 
   postgres:
-    image: docker.io/library/postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    image: docker.io/library/postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     container_name: sub2api-postgres
     restart: unless-stopped
     environment:
