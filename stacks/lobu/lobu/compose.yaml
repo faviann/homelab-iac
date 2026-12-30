@@ -7,7 +7,7 @@ services:
   postgres:
     # pgvector, not plain postgres: the baseline Lobu schema migration declares
     # non-nullable vector columns, so a stock image fails to migrate at all.
-    image: pgvector/pgvector:pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2
+    image: pgvector/pgvector:pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     container_name: lobu-postgres
     environment:
       POSTGRES_USER: lobu
@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
 
   lobu:
-    image: ghcr.io/lobu-ai/lobu-app:24.4.0@sha256:3601f581ddf6dfda595a930170d078ee112182bd30a80ec3769faac8f4efc681
+    image: ghcr.io/lobu-ai/lobu-app:29.1.0@sha256:d0042da3f5f0670dc1d1116d6f3a99d6c57878a481d5f7876db508b6d3110d07
     container_name: lobu-app
     environment:
       DATABASE_URL: postgresql://lobu:${LOBU_POSTGRES_PASSWORD:?Set LOBU_POSTGRES_PASSWORD in .env}@postgres:5432/lobu?sslmode=disable
@@ -37,6 +37,8 @@ services:
       # requests as an opaque MCP error when this does not match what the
       # client actually sees, so it must equal the public Traefik hostname.
       PUBLIC_GATEWAY_URL: ${LOBU_PUBLIC_GATEWAY_URL:?Set LOBU_PUBLIC_GATEWAY_URL in .env}
+      # Upstream sends an anonymous daily usage ping unless this is "0".
+      LOBU_TELEMETRY: "0"
       # AUTH_COOKIE_DOMAIN intentionally unset: keeps orgs on paths under one
       # hostname, so no wildcard DNS or extra certificate is needed.
       #
@@ -68,7 +70,7 @@ services:
   # app-level guard is unavailable (see LOBU_SINGLE_USER above). Runs after the
   # gateway is healthy, so upstream migrations have created "user" already.
   bootstrap:
-    image: pgvector/pgvector:pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2
+    image: pgvector/pgvector:pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     environment:
       PGPASSWORD: ${LOBU_POSTGRES_PASSWORD:?Set LOBU_POSTGRES_PASSWORD in .env}
     entrypoint: ["/bin/bash", "-euc"]
