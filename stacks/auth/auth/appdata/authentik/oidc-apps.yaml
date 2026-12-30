@@ -12,7 +12,8 @@ verified_email: &verified_email
 
 # Blueprints never delete what a file stops declaring, so a mapping no app
 # uses any more is listed here and deleted. Drop a name once a deploy applied it.
-retired_scope_mappings: []
+retired_scope_mappings:
+  - Artifact Server Issuer
 
 apps:
   - name: RomM
@@ -188,11 +189,6 @@ apps:
       - https://artifact-server.public.faviann.com/auth/callback
     custom_scope_mappings:
       - *verified_email
-      - name: Artifact Server Issuer
-        scope_name: openid
-        description: artifact-server v0.1.2 compares iss to the issuer without its trailing slash; remove once upstream fixes it
-        expression: |-
-          return {"iss": "https://auth.faviann.com/application/o/artifact-server"}
     grant_types:
       - authorization_code
     group: admins
