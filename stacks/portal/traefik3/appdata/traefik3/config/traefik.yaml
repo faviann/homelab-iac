@@ -49,6 +49,11 @@ entryPoints:
   websecure:
     address: ":443"
     asDefault: true # Makes it the default
+    transport:
+      respondingTimeouts:
+        # Limits the whole request, body included. The 60s default cuts off
+        # large uploads, and Traefik applies it to HTTP/3 since v3.7.12.
+        readTimeout: 600s
     http2:
       maxConcurrentStreams: 250
     http3: {}
