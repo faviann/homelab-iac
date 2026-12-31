@@ -1,10 +1,13 @@
 ---
 x-prereq-dirs:
   - ./appdata/assets
-  - ./appdata/config
   - ./appdata/db
   - /ephemeral/romm/resources
   - /ephemeral/romm/redis-data
+
+x-restart-on-change:
+  romm:
+    - ./appdata/config/config.yml
 
 services:
   romm:
@@ -33,7 +36,7 @@ services:
     volumes:
       - ./appdata/assets:/romm/assets
       - ./appdata/config:/romm/config
-      - /data/roms:/romm/library
+      - /data/roms/library:/romm/library
       - /ephemeral/romm/resources:/romm/resources
       - /ephemeral/romm/redis-data:/redis-data
     ports:
