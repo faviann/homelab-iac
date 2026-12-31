@@ -13,7 +13,7 @@ its own URL, and lets a person comment on them. It runs in compact mode on the
 | App origin | `https://artifact-server.public.faviann.com` |
 | Content hosts | `<36 hex>.faviannusercontent.com` (a version) and `review-<56 hex>.faviannusercontent.com` (a review preview) |
 | Data | `appdata/artifact-server/data` in the stack folder: SQLite, blobs, `installation.json`, and `secrets/api-token`, the server's own credential: never copy or print it |
-| Browser login | Authentik OIDC client `artifact-server`, `admins` only |
+| Browser login | Authentik OIDC client `artifact-server`, `admins` only. A session lasts 30 days from sign-in |
 | Agent login | API keys an administrator issues |
 
 Both routers reach portal's Traefik through traefik-kop labels. The app uses
