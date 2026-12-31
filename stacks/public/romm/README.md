@@ -7,6 +7,7 @@ RomM is a host-bound public app stack on the `public` Docker host. It stays edge
 Stack-owned:
 
 - `compose.yaml`
+- `appdata/config/config.yml`
 - `.env.j2`
 - this `README.md`
 - RomM runtime OIDC environment variables rendered from `.env.j2`
@@ -20,7 +21,7 @@ Auth-owned:
 Host-owned:
 
 - `default_domain`
-- `/data/roms` library mount
+- `/data/roms/library` library mount
 - `public_romm_*` vault-backed variable bindings in `inventory/host_vars/public.yml`
 
 ## OIDC Notes
@@ -33,6 +34,21 @@ Host-owned:
 - If the provider stays on Authentik's symmetric default signing mode, metadata may advertise `HS256` and the JWKS endpoint may return `{}`, which breaks RomM OIDC login.
 - The certificate/keypair referenced by `auth_romm_oidc_signing_certificate_name` must exist in Authentik.
 - `OIDC_AUTOLOGIN=true` sends visitors straight to Authentik. `/login?bypass_autologin=true` reaches the local form, and local login stays enabled for recovery.
+
+## Library Layout
+
+RomM sees only `/data/roms/library`. The other folders feed it:
+
+| Path | Holds |
+|------|-------|
+| `/data/roms/source/<platform>/` | Original ROMs, every version. Never modified. |
+| `/data/roms/patches/<platform>/{hacks,translations}/` | Patch files, named after the game they produce, with `[Hack]` or `[T-En]` in the name so RomM tags it. |
+| `/data/roms/library/bios/<platform>/` | Firmware. |
+| `/data/roms/library/roms/<platform>/{1g1r,hacks,translations}/` | Playable ROMs that [Igir](https://igir.io) builds from the first two. |
+
+- A game placed directly in `roms/<platform>/` is not scanned. It needs one of the category folders.
+- RomM rejects web uploads under this layout, including saves from its patcher. Add files on disk and rescan.
+- RomM recognizes a moved or renamed game by its content and keeps its entry.
 
 ## Deploy
 

@@ -1,0 +1,5 @@
+---
+# {category} is 1g1r, hacks or translations. Without that level, RomM reads each folder as one multi-file game.
+filesystem:
+  structure:
+    default: "roms/{platform}/{category}/{game}"
