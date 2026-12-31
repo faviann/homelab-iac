@@ -5,9 +5,10 @@ x-prereq-dirs:
 
 services:
   rensaio:
-    # Fork build carrying the CEF close fix and upstream PR 97 (bounded latest paging);
-    # return to maxpiva/rensaio once upstream merges both
-    image: ghcr.io/faviann/rensaio:homelab@sha256:2d3a4bc0a2dbbccf4f3c5517172dba183296364f1ffe56620257e5232cc5fb69
+    # Fork build carrying the CEF close fix, upstream PR 97 (bounded latest paging) and
+    # upstream PR 117 (extensions failing on a missing constructor); return to
+    # maxpiva/rensaio once a release has PRs 97 and 117 and no longer embeds CEF
+    image: ghcr.io/faviann/rensaio:homelab@sha256:d3fedaef5742c14948e7bca0769de657de5799e3eeccce94152e539efe8abed8
     container_name: rensaio
     restart: unless-stopped
     # The image ships server GC, which grows one heap per core until memory is tight;
