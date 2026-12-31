@@ -36,6 +36,8 @@ services:
       ARTIFACT_SERVER_OIDC_CLIENT_ID: artifact-server
       ARTIFACT_SERVER_OIDC_CLIENT_SECRET: ${ARTIFACT_SERVER_OIDC_CLIENT_SECRET:?Set ARTIFACT_SERVER_OIDC_CLIENT_SECRET in .env}
       ARTIFACT_SERVER_REQUEST_LOG_SAMPLE_RATE: "0.01"
+      # 30 days, the maximum. The default signs browsers out after 12 hours.
+      ARTIFACT_SERVER_SESSION_LIFETIME_HOURS: "720"
     ports:
       - "8787:8787"
     volumes:
