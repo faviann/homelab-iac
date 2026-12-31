@@ -4,9 +4,17 @@ x-prereq-dirs:
 
 services:
   storyteller:
-    image: registry.gitlab.com/storyteller-platform/storyteller:web-v2.11.13@sha256:466f5d468f7b524dcf5dcffa0f12fff3dd20463fd8b878f5ec228de3a1cacfa3
+    image: registry.gitlab.com/storyteller-platform/storyteller:web-v3.0.0-beta.72-cuda-12.9.0@sha256:4fad7e1416b12f87e26fa09c0d00528205cad3949fc55009de17b362938bce98
     container_name: storyteller
     restart: unless-stopped
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     environment:
       STORYTELLER_SECRET_KEY: ${STORYTELLER_SECRET_KEY}
       AUTH_URL: ${AUTH_URL}
@@ -16,6 +24,10 @@ services:
     volumes:
       - ./appdata/data:/data
       - ./appdata/config/storyteller.json:/config/storyteller.json:ro
+      # Read-only: Storyteller would otherwise convert EPUB 2 files in place
+      # inside the Calibre library. See README.md, Library.
+      - /data/media/books:/library/books:ro
+      - /data/media/audiobooks:/library/audiobooks:ro
     labels:
       traefik.enable: true
       traefik.http.services.storyteller.loadbalancer.server.port: "8001"
