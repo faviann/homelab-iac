@@ -1,0 +1,32 @@
+---
+x-prereq-dirs:
+  - ./appdata/data
+
+services:
+  bookbridge:
+    image: ghcr.io/cporcellijr/bookbridge:7.19.0@sha256:350187efcefe3d0a738a63af675547400532eef078b40b675d5452b8df5c0407
+    container_name: bookbridge
+    restart: unless-stopped
+    environment:
+      TZ: America/Montreal
+      SESSION_COOKIE_SECURE: "true"
+      # First boot only: these seed the settings database, which wins afterwards.
+      ABS_SERVER: http://public.faviann.vms:13378
+      CWA_ENABLED: "true"
+      CWA_SERVER: http://public.faviann.vms:8083
+      CWA_SYNC_ENABLED: "true"
+    volumes:
+      - ./appdata/data:/data
+      # Audiobookshelf's own path, so audio is read in place instead of downloaded.
+      - /data/media/audiobooks:/audiobooks:ro
+    ports:
+      - "5757:5757"
+    labels:
+      traefik.enable: true
+      traefik.domain: local.faviann.com
+      traefik.http.routers.bookbridge.middlewares: local-ip-restriction@file
+      homepage.instance.admin.group: Media
+      homepage.instance.admin.name: BookBridge
+      homepage.instance.admin.icon: mdi-book-sync
+      homepage.instance.admin.href: https://bookbridge.local.faviann.com
+      homepage.instance.admin.description: Reading and listening progress sync
