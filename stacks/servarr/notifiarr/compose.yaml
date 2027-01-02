@@ -4,7 +4,7 @@ x-prereq-dirs:
 
 services:
   notifiarr:
-    image: golift/notifiarr@sha256:bcf321334dd59581d8343b5423ae7b5006fe2f2dee41f7d272652313767c8fca
+    image: golift/notifiarr@sha256:a506de1605a347e92ea2fdcdb6cda456ea8a49abccf0c37caf73fd11a99dc41a
     container_name: notifiarr
     restart: unless-stopped
     environment:
