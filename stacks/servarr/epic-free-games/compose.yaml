@@ -4,7 +4,7 @@ x-prereq-dirs:
 
 services:
   epic-free-games:
-    image: ghcr.io/claabs/epicgames-freegames-node:latest@sha256:0794a3f541f5a7ba1dca36546601d1fcefa818c22e16a801b990f4fd7d0fd96f
+    image: ghcr.io/claabs/epicgames-freegames-node:latest@sha256:668f66d30cc50e8c93c5c9188d73950bfb801d24cb99d242b29602fbce9bcc9e
     container_name: epic-free-games
     restart: unless-stopped
     init: true
